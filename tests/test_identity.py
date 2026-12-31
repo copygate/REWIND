@@ -8,7 +8,7 @@ import numpy as np
 import torch
 from conftest import LAG, N, S, T, planted, show, topology
 
-from model.ReGFormer import ReGFormer
+from model.REWIND import REWIND
 from model.DSTFGCN import DSTFGCN, BackboneConfig
 
 
@@ -29,7 +29,7 @@ def test_the_arm_is_the_backbone_at_epoch_zero():
     raw = planted()
     sp, mean, std = prepared(raw)
     base = trunk()
-    arm = ReGFormer(base, n_slots=S, lag=LAG)
+    arm = REWIND(base, n_slots=S, lag=LAG)
     arm.prepare(raw, sp, mean, std, T, S)
     arm.eval(); base.eval()
     from util import make_batch_week_lagged

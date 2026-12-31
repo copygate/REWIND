@@ -10,13 +10,13 @@ import torch.optim as optim
 
 import util
 from model.DSTFGCN import DSTFGCN, BackboneConfig
-from model.ReGFormer import ReGFormer
+from model.REWIND import REWIND
 
-ARMS = ("base", "regformer", "regformer_blind", "regformer_sim")
+ARMS = ("base", "rewind", "rewind_blind", "rewind_sim")
 
 
 def build_model(config, arm):
-    """The backbone, and ReGFormer over it. One place, so the arm a run trained is the arm a report rebuilds."""
+    """The backbone, and REWIND over it. One place, so the arm a run trained is the arm a report rebuilds."""
     base = DSTFGCN(BackboneConfig(n_nodes=config["num_nodes"], seq_x=config["input_length"],
                                   horizon=config["output_dim"], channels=config["hidden_dimension"],
                                   layers=config["layers"], n_slots=config["N_t"], in_channels=config["input_dim"],
@@ -24,24 +24,24 @@ def build_model(config, arm):
                                   dropout=config.get("drop", 0.2)))
     if arm == "base":
         return base
-    if arm in ("regformer", "regformer_blind", "regformer_sim"):
-        #   regformer        the mechanism: the evidence, and the model's own disagreement with the lagged value
-        #   regformer_blind  the capacity-matched control: the same head, the evidence replaced by zeros
-        #   regformer_sim    the ablation: the evidence without the disagreement term
-        return ReGFormer(base, n_slots=config["N_t"], lag=config.get("lag", config["N_t"]),
-                         hidden=config.get("regformer_hidden", 16),
-                         mode={"regformer": "arm", "regformer_blind": "blind", "regformer_sim": "arm"}[arm],
-                         use_disagreement=(arm != "regformer_sim"),
-                         warmup=config.get("regformer_warmup", 0), ramp=config.get("regformer_ramp", 0),
-                         l2=config.get("regformer_l2", 0.05),
-                         decision_weight=config.get("regformer_decision_weight", 1.0))
+    if arm in ("rewind", "rewind_blind", "rewind_sim"):
+        #   rewind        the mechanism: the evidence, and the model's own disagreement with the lagged value
+        #   rewind_blind  the capacity-matched control: the same head, the evidence replaced by zeros
+        #   rewind_sim    the ablation: the evidence without the disagreement term
+        return REWIND(base, n_slots=config["N_t"], lag=config.get("lag", config["N_t"]),
+                         hidden=config.get("rewind_hidden", 16),
+                         mode={"rewind": "arm", "rewind_blind": "blind", "rewind_sim": "arm"}[arm],
+                         use_disagreement=(arm != "rewind_sim"),
+                         warmup=config.get("rewind_warmup", 0), ramp=config.get("rewind_ramp", 0),
+                         l2=config.get("rewind_l2", 0.05),
+                         decision_weight=config.get("rewind_decision_weight", 1.0))
     raise SystemExit(f"unknown arm {arm}; choose from {', '.join(ARMS)}")
 
 
 class trainer:
     """A model, its optimiser and its schedule, with the two steps the loop calls."""
 
-    def __init__(self, config, adjacency, device="cpu", arm="regformer", model=None):
+    def __init__(self, config, adjacency, device="cpu", arm="rewind", model=None):
         self.config = config
         self.device = torch.device(device)
         self.model = (build_model(config, arm) if model is None else model).to(self.device)

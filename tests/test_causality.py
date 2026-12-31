@@ -4,7 +4,7 @@ import torch
 from conftest import LAG, N, S, T, planted, show, topology
 
 from util import make_batch_week_lagged
-from model.ReGFormer import ReGFormer
+from model.REWIND import REWIND
 from model.DSTFGCN import DSTFGCN, BackboneConfig
 
 
@@ -16,7 +16,7 @@ def test_the_future_is_not_read():
     mean, std = float(raw[tr].mean()), float(raw[tr].std())
     base = DSTFGCN(BackboneConfig(n_nodes=N, seq_x=T, horizon=T, channels=8, layers=1, n_slots=S,
                                   in_channels=1, diffusion_orders=1))
-    arm = ReGFormer(base, n_slots=S, lag=LAG)
+    arm = REWIND(base, n_slots=S, lag=LAG)
     arm.prepare(raw, sp, mean, std, T, S)
     arm.eval()
     rng = np.random.default_rng(7)

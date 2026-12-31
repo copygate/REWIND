@@ -42,7 +42,7 @@ def _dataset(tmp_path):
                     num_nodes=N, layers=1, hidden_dimension=8, batch_size=32, max_epoch=8, N_t=S, lag=LAG,
                     input_length=T, output_dim=T, learning_rate=3e-3, weight_decay=1e-4,
                     lr_decay_milestones=[5, 8], learning_rate_decay=0.5, seed=0, save=str(tmp_path / "save"),
-                    regformer_warmup=4, regformer_ramp=2, regformer_l2=0.05, regformer_decision_weight=1.0))
+                    rewind_warmup=4, rewind_ramp=2, rewind_l2=0.05, rewind_decision_weight=1.0))
     path = tmp_path / "config.json"
     path.write_text(json.dumps(cfg))
     return str(path), raw
@@ -66,23 +66,23 @@ def _weights(run_dir, raw):
 def test_the_shipped_configuration_separates_repeats_and_does_not_saturate(tmp_path):
     cfg, raw = _dataset(tmp_path)
     base = _train(cfg, "base")
-    arm = _train(cfg, "regformer")
+    arm = _train(cfg, "rewind")
     w = _weights(arm, raw)
     repeat_w = float(w[:, :, list(REPEAT)].mean())
     other_w = float(w[:, :, [j for j in range(N) if j not in REPEAT]].mean())
     m_arm = json.load(open(os.path.join(arm, "metrics.json")))["test_at_best"]["mae"]
     m_base = json.load(open(os.path.join(base, "metrics.json")))["test_at_best"]["mae"]
     show("shipped configuration", weight_on_repeating=round(repeat_w, 3), weight_on_ordinary=round(other_w, 3),
-         regformer_test_mae=round(m_arm, 2), base_test_mae=round(m_base, 2))
+         rewind_test_mae=round(m_arm, 2), base_test_mae=round(m_base, 2))
     assert repeat_w > other_w + 0.1, "the gate did not learn where the repetition is"
     assert other_w < 0.9, "the gate saturated on the sensors that do not repeat"
-    assert m_arm < m_base, "ReGFormer did not beat the backbone it was trained with"
+    assert m_arm < m_base, "REWIND did not beat the backbone it was trained with"
 
 
 def test_without_the_decision_term_and_warmup_the_gate_is_less_selective(tmp_path):
     cfg, raw = _dataset(tmp_path)
-    shipped = _train(cfg, "regformer")
-    bare = _train(cfg, "regformer", regformer_warmup=0, regformer_ramp=0, regformer_decision_weight=0.0)
+    shipped = _train(cfg, "rewind")
+    bare = _train(cfg, "rewind", rewind_warmup=0, rewind_ramp=0, rewind_decision_weight=0.0)
     other = [j for j in range(N) if j not in REPEAT]
     w_ship = float(_weights(shipped, raw)[:, :, other].mean())
     w_bare = float(_weights(bare, raw)[:, :, other].mean())

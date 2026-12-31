@@ -1,4 +1,6 @@
-# ReGFormer: the design, the alternatives, and the falsifier
+# REWIND: the design, the alternatives, and the falsifier
+
+**REWIND: REusing Weekly INput Data for Traffic Flow Forecasting.**
 
 Status, 31 December 2026. **Implemented, tested, smoke-tested end to end on a CPU, not trained.** No number in this
 document is a result. The falsifier in section 2 was fixed before the code, so it cannot be fitted to whatever the
@@ -26,14 +28,14 @@ Two properties make it a rule rather than a model, and both are also where the h
 
 `python report.py` computes every line of it from a run's saved checkpoint and prints a verdict against it.
 
-**F1, the question.** On the scored test cells where the exact-match rule does **not** fire, ReGFormer's MAE is lower
+**F1, the question.** On the scored test cells where the exact-match rule does **not** fire, REWIND's MAE is lower
 than the backbone's, and the paired day-block bootstrap 95% interval on the difference excludes zero. (The rule leaves
 those cells untouched, so the backbone's MAE there *is* the rule's MAE there.)
 
-**F2, the guard.** On the cells where the rule **does** fire, ReGFormer is not worse than the rule: the upper bound of
+**F2, the guard.** On the cells where the rule **does** fire, REWIND is not worse than the rule: the upper bound of
 the paired interval is within +0.05 MAE.
 
-**F3, the mechanism.** ReGFormer beats its capacity-matched blind control (same modules, same parameters, same
+**F3, the mechanism.** REWIND beats its capacity-matched blind control (same modules, same parameters, same
 compute, the repeat evidence replaced by zeros) on the F1 cells, interval excluding zero. Without F3 a gain is extra
 parameters or extra optimisation, not repetition.
 
@@ -68,12 +70,12 @@ replaced head, and F2 is unstatable because the arm reweights a representation r
 **C. A per-node gate on a similarity score.** One weight per sensor, monotone in how similar the window is to the
 window one lag earlier. *Cost:* 2N parameters, the cheapest real option, fully interpretable. *Rejected as primary:*
 it is the rule with a sigmoid — blind to the model's own forecast, so it cannot decide "the week-earlier value beats
-me here". Kept as the `regformer_sim` ablation, which measures what the self-judgment is worth.
+me here". Kept as the `rewind_sim` ablation, which measures what the self-judgment is worth.
 
 **D. A learned gate fitted post hoc on saved predictions.** Features from the window and the lagged window, a
 per-horizon logistic blend, fitted on validation with the backbone frozen. *Cost:* minutes of CPU, no backbone
 training. *Rejected as the deliverable:* the backbone never sees the evidence and never adapts, so it is still a
-function of a saved prediction file. Kept as the reference ReGFormer must beat.
+function of a saved prediction file. Kept as the reference REWIND must beat.
 
 **E. A quantile head with abstention.** Nine quantiles per horizon behind a zero-initialised gate. *Cost:* ~1.4K
 parameters plus a pinball loss and a CRPS path. *Rejected:* its objective is calibration, not substitution: it
@@ -147,7 +149,7 @@ gradient that does not vanish when the blend saturates, and the warmup ramp. The
 ```
 gate weight on the repeating sensors   0.996
 gate weight on the ordinary sensors    0.399
-ReGFormer test MAE 7.60   vs   backbone test MAE 24.37
+REWIND test MAE 7.60   vs   backbone test MAE 24.37
 ```
 
 That is a wiring proof on synthetic data, not evidence about PeMS. Both directions are kept as tests: the shipped
@@ -163,7 +165,7 @@ util.py                data, batches, scaler, metrics, bootstrap
 pre_process_data.py    the released array and graph -> the three split files
 report.py              the falsifier
 model/                 the backbone (DSTFGCN.py, spatial_block.py, temporal_block.py, linear_block.py), PROVENANCE.json
-model/ReGFormer.py     the model
+model/REWIND.py     the model
 tests/                 identity, evidence, causality, learning (the saturation guard), report, vendor pin
 ```
 
@@ -186,7 +188,7 @@ Not proved: anything about PeMS, any MAE, any verdict.
 At PeMS08 shapes on one CPU core the model takes about 0.21 s per sample per step, and the gate's overhead is inside
 the noise (<1%). The companion repository's recorded PeMS04 run took 6.65 minutes per epoch at 307 nodes on a T4, which
 puts an epoch at 170 nodes at roughly 3.5–4 minutes. That gives about four hours per arm at sixty epochs, seven to
-eight for the base-plus-ReGFormer pair, eleven to twelve with the blind control, and about eighteen to twenty hours per
+eight for the base-plus-REWIND pair, eleven to twelve with the blind control, and about eighteen to twenty hours per
 arm at the released 300-epoch protocol. These are estimates; the training loop prints the measured time per epoch, and
 the first epoch is the number to trust.
 
@@ -195,9 +197,9 @@ the first epoch is the number to trust.
 ```bash
 python pre_process_data.py --dataset PEMS08 --config config/PEMS08.json
 python train.py --config_path config/PEMS08.json --arm base       --epochs 60
-python train.py --config_path config/PEMS08.json --arm regformer  --epochs 60
-python train.py --config_path config/PEMS08.json --arm regformer_blind --epochs 60
-python report.py --config_path config/PEMS08.json --arm-run save/regformer-* --base-run save/base-* --blind-run save/regformer_blind-*
+python train.py --config_path config/PEMS08.json --arm rewind  --epochs 60
+python train.py --config_path config/PEMS08.json --arm rewind_blind --epochs 60
+python report.py --config_path config/PEMS08.json --arm-run save/rewind-* --base-run save/base-* --blind-run save/rewind_blind-*
 ```
 
 Kill rules, written now:

@@ -1,1 +1,1 @@
-"""The architecture: the published backbone, and ReGFormer over it."""
+"""The architecture: the published backbone, and REWIND over it."""

@@ -215,7 +215,7 @@ class GateHead(nn.Module):
         return sum(p.numel() for p in self.parameters())
 
 
-class ReGFormer(nn.Module):
+class REWIND(nn.Module):
     """The backbone, untouched, plus the repeat gate at its output. Trained end to end by the same loop.
 
     Modes:

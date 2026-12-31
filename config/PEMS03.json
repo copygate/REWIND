@@ -28,9 +28,9 @@
     "expid": 1,
     "set_loss": "huber",
     "lag": 2016,
-    "regformer_hidden": 16,
-    "regformer_l2": 0.05,
-    "regformer_warmup": 7,
-    "regformer_ramp": 6,
-    "regformer_decision_weight": 1.0
+    "rewind_hidden": 16,
+    "rewind_l2": 0.05,
+    "rewind_warmup": 7,
+    "rewind_ramp": 6,
+    "rewind_decision_weight": 1.0
 }

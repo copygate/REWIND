@@ -1,7 +1,9 @@
-# ReGFormer
+# REWIND
 
-ReGFormer: a traffic flow forecaster that learns, cell by cell, when the value one week earlier beats its own
-prediction. It is the published DSTFGCN backbone with a small learned gate at its output, trained jointly, and it
+**REWIND: REusing Weekly INput Data for Traffic Flow Forecasting**
+
+REWIND is a traffic flow forecaster that learns, cell by cell, when the observation one week earlier — 2016 five-minute
+steps, strictly before the forecast origin — beats its own prediction. It is the published DSTFGCN backbone with a small learned gate at its output, trained jointly, and it
 exists to answer one question: can the week-lag repetition that post-processing rules exploit be the model's own
 decision instead? **No result exists yet.** The paragraph under "What the numbers mean" says what would count as one.
 
@@ -38,17 +40,17 @@ format: a window that cannot be placed on the series cannot be given a time slot
 ## Train command
 
 ```bash
-python train.py --config_path='config/PEMS08.json' --device='cuda:0' --arm regformer
+python train.py --config_path='config/PEMS08.json' --device='cuda:0' --arm rewind
 ```
 
-`--arm` chooses what is trained: `base` (the backbone alone), `regformer` (the model), `regformer_blind` (the
-capacity-matched control: the same head, the evidence replaced by zeros) and `regformer_sim` (the ablation without the
+`--arm` chooses what is trained: `base` (the backbone alone), `rewind` (the model), `rewind_blind` (the
+capacity-matched control: the same head, the evidence replaced by zeros) and `rewind_sim` (the ablation without the
 model's own disagreement term). Each run writes a directory under the config's `save` holding its config, metadata,
 history, both checkpoints, both prediction sets, its metrics and its status, and it checkpoints every epoch, so a lost
 session resumes the same run:
 
 ```bash
-python train.py --config_path='config/PEMS08.json' --arm regformer --resume save/<run id>
+python train.py --config_path='config/PEMS08.json' --arm rewind --resume save/<run id>
 ```
 
 ## The falsifier
@@ -56,15 +58,15 @@ python train.py --config_path='config/PEMS08.json' --arm regformer --resume save
 `report.py` scores a finished run against the rule, from its saved predictions:
 
 ```bash
-python report.py --config_path config/PEMS08.json --arm-run save/regformer-s1-... --base-run save/base-s1-... \
-                 --blind-run save/regformer_blind-s1-...
+python report.py --config_path config/PEMS08.json --arm-run save/rewind-s1-... --base-run save/base-s1-... \
+                 --blind-run save/rewind_blind-s1-...
 ```
 
-* **F1, the question.** On the scored test cells where the exact-match rule does **not** fire, ReGFormer's MAE is lower
+* **F1, the question.** On the scored test cells where the exact-match rule does **not** fire, REWIND's MAE is lower
   than the backbone's, and the paired day-block 95% interval on the difference excludes zero.
-* **F2, the guard.** On the cells where the rule **does** fire, ReGFormer is not worse than the rule: the interval's
+* **F2, the guard.** On the cells where the rule **does** fire, REWIND is not worse than the rule: the interval's
   upper bound is within +0.05 MAE.
-* **F3, the mechanism.** ReGFormer beats its capacity-matched blind control on the F1 cells, interval excluding zero.
+* **F3, the mechanism.** REWIND beats its capacity-matched blind control on the F1 cells, interval excluding zero.
 * **F4, the duplicate guard.** F1 holds on the distinct sensors, not only on the duplicated columns.
 
 The verdict is `ALIVE`, `DEAD`, `FAILS THE GUARD` or `RULE-EQUIVALENT`, by the rules fixed in `docs/DESIGN.md` before
@@ -112,7 +114,7 @@ util.py                data, batches, the scaler, the metrics, the paired day-bl
 pre_process_data.py    the released array and graph -> the three split files
 report.py              the falsifier
 model/DSTFGCN.py       the backbone; spatial_block.py, temporal_block.py, linear_block.py
-model/ReGFormer.py     the model: the evidence, the head, the gate
+model/REWIND.py     the model: the evidence, the head, the gate
 config/                one config per dataset
 tests/                 identity, evidence, causality, learning (the saturation guard), report, vendor pin
 docs/DESIGN.md         the alternatives, the falsifier, the failure that shaped it, the run plan
