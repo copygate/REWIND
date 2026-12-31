@@ -18,7 +18,6 @@
         4
     ],
     "max_epoch": 300,
-    "patience": 60,
     "hidden_dimension": 48,
     "embedding_dimension": 10,
     "num_nodes": 883,

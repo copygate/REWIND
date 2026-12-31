@@ -13,7 +13,6 @@
     "N_t": 2016,
     "temporal_dim": [10, 10, 4, 4],
     "max_epoch": 300,
-    "patience": 60,
     "hidden_dimension": 48,
     "embedding_dimension": 10,
     "num_nodes": 358,
