@@ -1,4 +1,10 @@
-"""The linear transformation block, Section 4.4."""
+"""The linear transformation block, Section 4.4.
+
+Taken from our framework repository's backbone at commit 3a1acca307a1c54913212feeb6be75c1758e4f09 and split into this
+repository's layout; the classes are unchanged. See docs/PROVENANCE.md.
+"""
+import math
+
 import torch
 from torch import nn
 

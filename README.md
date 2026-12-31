@@ -3,7 +3,8 @@
 **REWIND: REusing Weekly INput Data for Traffic Flow Forecasting**
 
 REWIND is a traffic flow forecaster that learns, cell by cell, when the observation one week earlier — 2016 five-minute
-steps, strictly before the forecast origin — beats its own prediction. It is the published DSTFGCN backbone with a small learned gate at its output, trained jointly, and it
+steps, strictly before the forecast origin — beats its own prediction. It is our reimplementation of the published DSTFGCN backbone (see `docs/PROVENANCE.md`) with a small learned
+gate at its output, trained jointly, and it
 exists to answer one question: can the week-lag repetition that post-processing rules exploit be the model's own
 decision instead? **No result exists yet.** The paragraph under "What the numbers mean" says what would count as one.
 
@@ -116,8 +117,9 @@ report.py              the falsifier
 model/DSTFGCN.py       the backbone; spatial_block.py, temporal_block.py, linear_block.py
 model/REWIND.py     the model: the evidence, the head, the gate
 config/                one config per dataset
-tests/                 identity, evidence, causality, learning (the saturation guard), report, vendor pin
+tests/                 identity, evidence, causality, learning (the saturation guard), report, provenance
 docs/DESIGN.md         the alternatives, the falsifier, the failure that shaped it, the run plan
+docs/PROVENANCE.md     what the backbone is, what it was taken from, and what was deliberately not taken
 ```
 
 ## Cite

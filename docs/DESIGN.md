@@ -164,9 +164,9 @@ engine.py              the trainer and the arm registry
 util.py                data, batches, scaler, metrics, bootstrap
 pre_process_data.py    the released array and graph -> the three split files
 report.py              the falsifier
-model/                 the backbone (DSTFGCN.py, spatial_block.py, temporal_block.py, linear_block.py), PROVENANCE.json
+model/                 the backbone (DSTFGCN.py, spatial_block.py, temporal_block.py, linear_block.py); see docs/PROVENANCE.md
 model/REWIND.py     the model
-tests/                 identity, evidence, causality, learning (the saturation guard), report, vendor pin
+tests/                 identity, evidence, causality, learning (the saturation guard), report, provenance
 ```
 
 Every arm goes through the same loop, the same splits, the same scalers, the same checkpoint rule and the same
@@ -179,7 +179,8 @@ metrics. An arm that declares none of the new batch flags gets exactly the batch
 Proved: the model is the backbone bit for bit at epoch 0; the evidence separates an exact repeat from a near repeat
 from an ordinary window; nothing reads the future; the shipped configuration learns where the repetition is without
 saturating and beats the backbone it was trained with; the ablation is measurably less selective; the report's
-comparisons and the rule's masks are arithmetically right; the vendored backbone has not drifted from its pin.
+comparisons and the rule's masks are arithmetically right; the backbone imports nothing from outside the standard
+library, torch, numpy and this repository.
 
 Not proved: anything about PeMS, any MAE, any verdict.
 

@@ -1,7 +1,7 @@
 """Spatial blocks: diffusion over the road topology and the input-dependent dynamic graph, Sections 4.3-4.4.
 
-Split from one module into the published repository's layout; the classes are unchanged. See
-PROVENANCE.json, which pins each class's source rather than each file's.
+Taken from our framework repository's backbone at commit 3a1acca307a1c54913212feeb6be75c1758e4f09 and split into this
+repository's layout; the classes are unchanged. See docs/PROVENANCE.md.
 """
 import math
 
@@ -117,10 +117,13 @@ class DynamicGraphConv(nn.Module):
     diffusion features.
     """
 
-    def __init__(self, channels, embed_dim=10):
+    def __init__(self, channels, embed_dim=10, generator_input="diffused"):
         super().__init__()
+        if generator_input not in ("diffused", "input"):
+            raise ValueError(f"generator_input must be 'diffused' or 'input', got {generator_input!r}")
         self.proj = nn.Linear(channels, embed_dim)
         self.scale = math.sqrt(channels)
+        self.generator_input = generator_input
 
     def forward(self, x, z_dif, trust=None):
         """x: (B, N, T, d); z_dif: (B, N, T, d); trust: (B, N) in (0, 1] or None -> (B, N, T, d).
@@ -139,14 +142,19 @@ class DynamicGraphConv(nn.Module):
         weights used to pool the diffusion features across time are non-negative and sum to one. This is a
         choice, not a claim about anyone else's implementation.
         """
-        return torch.einsum("bvtd,bvw->bwtd", z_dif, self.attention(z_dif, trust=trust))
+        return torch.einsum("bvtd,bvw->bwtd", z_dif, self.attention(z_dif, trust=trust, x=x))
 
-    def attention(self, z_dif, trust=None):
+    def attention(self, z_dif, trust=None, x=None):
         """(B, N, N): A[v, w], the weight of source v on target w, normalised over the target axis. Exposed so a test
         can read the graph itself rather than infer it from the output."""
-        # The released Graph_Generator is built on the diffused tensor, so U and the pooling both read z_dif.
-        # Reading the block input here instead is what our first version did, and it does not match.
-        u = self.proj(z_dif).mean(dim=-1)                                 # (B, N, T)
+        # Two operators, one line apart, and the flag names which one a run used. The released Graph_Generator is
+        # built on the diffused tensor, so U and the pooling both read z_dif; the paper's Eq. 7 and Fig. 2 read U
+        # from the block input and pool S from the diffusion. `generator_input="diffused"` is the released operator
+        # every number before 28 December used, `"input"` is the paper's own formulation.
+        gen = z_dif if self.generator_input == "diffused" else x
+        if gen is None:
+            raise ValueError('generator_input="input" needs the block input passed to attention()')
+        u = self.proj(gen).mean(dim=-1)                                   # (B, N, T)
         u = torch.softmax(u, dim=-1)
         s = torch.einsum("bntd,bnt->bnd", z_dif, u)                       # (B, N, d)
         # The similarity product is unbounded: S S^T sums d products of z-scored values over N nodes, and in

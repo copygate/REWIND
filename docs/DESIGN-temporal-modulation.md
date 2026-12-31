@@ -62,10 +62,10 @@ released one bit for bit at initialisation, and every later difference is the mo
 bounded: the tilt can only move attention between the twelve steps, never add energy.
 
 **Where it enters, as a diff.** `model/modulation.py`, a subclass `ModulatedTemporalGraph(TemporalGraph)` that
-overrides `logits` and reads the pooled window from an attribute a forward-pre-hook on the block sets. Installed by
-`install_modulation(backbone, config)` at build time. The vendored backbone file is not edited, so its pin still holds;
-the cost of that choice is a hook instead of an argument, which is worth paying only while the backbone is still
-vendored — after the swap to our own implementation it becomes a plain argument.
+overrides `logits` and reads the pooled window from an attribute that is set before a forward pass. Installed by
+`install_modulation(backbone, config)` at build time, so `model/` is not edited by the experiment. The cost of that
+choice is a hook instead of an argument; now that the backbone is our own code, the cleaner version is a plain
+argument, and that is a decision for whoever builds it.
 
 **What it is a function of, and what it deliberately is not.** One scalar per (window, sensor): the window's mean
 level. Not the slot, not the time of day, not the target. Level is the cheapest observable that separates the two
