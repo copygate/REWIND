@@ -37,8 +37,10 @@ def make_batch_week(raw, flow_mean, flow_std, origins, input_length=12, forecast
     import numpy as np
     import torch
     origin_steps = np.asarray(origins)
-    if origin_steps.min() - lag_steps < 0:
-        raise IndexError("a week-earlier window would start before the array: origins must exceed the lag")
+    if origin_steps.min() - input_length - lag_steps < 0:
+        # the week window starts at origin - input_length - lag, not at origin - lag; a negative index wraps to the
+        # end of the array in numpy, which would read the future without an error
+        raise IndexError("a week-earlier window would start before the array: origins must exceed input_length + lag")
     input_indices = origin_steps[:, None] + np.arange(input_length)[None, :] - input_length
     week_indices = input_indices - lag_steps
     target_indices = origin_steps[:, None] + np.arange(forecast_horizon)[None, :]
@@ -60,8 +62,10 @@ def make_batch_week_lagged(raw, flow_mean, flow_std, origins, input_length=12, f
     import numpy as np
     import torch
     origin_steps = np.asarray(origins)
-    if origin_steps.min() - lag_steps < 0:
-        raise IndexError("a week-earlier window would start before the array: origins must exceed the lag")
+    if origin_steps.min() - input_length - lag_steps < 0:
+        # the week window starts at origin - input_length - lag, not at origin - lag; a negative index wraps to the
+        # end of the array in numpy, which would read the future without an error
+        raise IndexError("a week-earlier window would start before the array: origins must exceed input_length + lag")
     input_indices = origin_steps[:, None] + np.arange(input_length)[None, :] - input_length
     week_indices = input_indices - lag_steps
     target_indices = origin_steps[:, None] + np.arange(forecast_horizon)[None, :]

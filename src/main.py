@@ -187,8 +187,9 @@ def main(argv=None):
         gate_diagnostics = gate_line(model, splits["val"], raw, scaler, config)
         if gate_diagnostics:
             print(f"  gate: scale {gate_diagnostics.get('gate_scale', float('nan')):.2f} | mean |w| "
-                  f"{gate_diagnostics.get('weight_abs_mean', float('nan')):.4f} | fires on {gate_diagnostics.get('fire_rate', 0.0) * 100:.1f}% "
-                  f"of cells", flush=True)
+                  f"{gate_diagnostics.get('weight_abs_mean', float('nan')):.4f} | mean |w| before the schedule "
+                  f"{gate_diagnostics.get('weight_unscaled_abs_mean', float('nan')):.4f} | fires on "
+                  f"{gate_diagnostics.get('fire_rate', 0.0) * 100:.1f}% of cells", flush=True)
         print(f"epoch {epoch}: loss {np.mean(batch_losses):.4f} | val MAE {validation['mae']:.4f} | "
               f"val RMSE {validation['rmse']:.4f} | {epoch_seconds:.1f}s", flush=True)
         run_artifacts.epoch(epoch, float(np.mean(batch_losses)), validation["mae"], seconds=epoch_seconds)

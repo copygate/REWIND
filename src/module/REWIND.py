@@ -250,6 +250,11 @@ class REWIND(nn.Module):
         if config is None:
             raise ValueError("the backbone must expose its config (DSTFGCN does)")
         self.forecast_horizon, self.node_count = int(config.forecast_horizon), int(config.node_count)
+        # the causality argument, as a precondition: the lagged value at horizon h is raw[origin + h - lag], which is
+        # at or past the origin as soon as h >= lag. Every h <= forecast_horizon has to stay below the origin.
+        if self.forecast_horizon > self.lag_steps:
+            raise ValueError(f"a lag of {self.lag_steps} steps cannot serve a horizon of {self.forecast_horizon}: "
+                             f"the last lagged value would sit at origin + {self.forecast_horizon - self.lag_steps}")
         self.repeat_evidence = RepeatEvidence(config.node_count, lag_steps=self.lag_steps, match_tolerance=match_tolerance)
         self.gate_head = GateHead(hidden_width=hidden_width, forecast_horizon=self.forecast_horizon, uses_disagreement=uses_disagreement)
         self.warmup_epochs, self.ramp_epochs = int(warmup_epochs), int(ramp_epochs)
@@ -299,11 +304,17 @@ class REWIND(nn.Module):
         blend_weight = torch.tanh(gate_logit)
         # a missing lagged value is not a value: the gate cannot substitute it, and a zero here means missing
         missing_lagged = (lagged == 0)
-        blend_weight = blend_weight.masked_fill(missing_lagged, 0.0) * self.gate_scale()
+        # the weight before the schedule: what the gate itself has learned. During the warmup the blend weight is zero
+        # by construction, so only this one can tell "the gate is still shut" from "the schedule is holding it shut"
+        unscaled_weight = blend_weight.masked_fill(missing_lagged, 0.0)
+        blend_weight = unscaled_weight * self.gate_scale()
         blended_forecast = backbone_forecast + blend_weight * (lagged - backbone_forecast)                                               # exactly y while the gate is shut
-        self.last_diagnostics = {"weight": blend_weight.detach(), "logit": gate_logit, "forecast": backbone_forecast, "lagged": lagged, "target_mask": None,
+        self._live_weight = blend_weight
+        self.last_diagnostics = {"weight": blend_weight.detach(), "weight_unscaled": unscaled_weight.detach(),
+                     "logit": gate_logit, "forecast": backbone_forecast, "lagged": lagged, "target_mask": None,
                      "weight_mean": float(blend_weight.detach().mean()), "weight_abs_mean": float(blend_weight.detach().abs().mean()),
                      "fire_rate": float((blend_weight.detach() >= 0.5).to(blend_weight.dtype).mean()), "gate_scale": self.gate_scale(),
+                     "weight_unscaled_abs_mean": float(unscaled_weight.detach().abs().mean()),
                      "features": features.detach()}
         return blended_forecast
 
@@ -335,11 +346,15 @@ class REWIND(nn.Module):
             decision_loss = F.binary_cross_entropy_with_logits(gate_logit[scored_cells], lagged_is_closer[scored_cells])
         else:
             decision_loss = gate_logit.sum() * 0.0
-        return backbone_loss + self.decision_loss_weight * decision_loss + self.ridge_weight * (self.last_diagnostics["weight"] ** 2).mean()
+        # the ridge has to be taken on the live weight: the diagnostics copy is detached, and a detached mean(w^2)
+        # is a constant that changes the printed loss and nothing else
+        live_weight = getattr(self, "_live_weight", None)
+        ridge = 0.0 if live_weight is None else self.ridge_weight * (live_weight ** 2).mean()
+        return backbone_loss + self.decision_loss_weight * decision_loss + ridge
 
     def diagnostics(self):
         """The scalars a run can log. The tensors the objective needs are not diagnostics."""
-        keep = ("weight_mean", "weight_abs_mean", "fire_rate", "gate_scale")
+        keep = ("weight_mean", "weight_abs_mean", "fire_rate", "gate_scale", "weight_unscaled_abs_mean")
         return {k: self.last_diagnostics[k] for k in keep if k in self.last_diagnostics}
 
     def parameter_count(self):
