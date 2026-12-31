@@ -152,9 +152,9 @@ def masked_mape(predictions, targets, mape_floor=1e-3):
     and Section 5.5 says the reported figures are the average over the 12 prediction steps, so the per-horizon values
     are averaged rather than pooled.
 
-    `floor` guards the division. It never binds on PeMS flow: the arrays are integer counts whose smallest nonzero
-    value is 1, and the measured value with and without the floor is identical to four decimals
-    (docs/mape-definition.md).
+    `floor` guards the division and cannot bind on PeMS flow: the arrays are integer counts whose smallest nonzero
+    value is 1, which is three orders of magnitude above the floor, so the clip is inactive on every scored cell by
+    construction rather than by measurement.
     """
     scored_mask = (targets != 0).astype(np.float64)
     scored_mask = scored_mask / max(float(scored_mask.mean()), 1e-8)
@@ -316,30 +316,38 @@ def metric(pred, real):
     return masked_mae(pred, real), masked_mape(pred, real), masked_rmse(pred, real)
 
 
-def batch_for(model, split, idx, raw, scaler, config):
+def batch_for(model, split, idx, raw, scaler, config, device=None):
     """One batch from a split file, plus the extra inputs this arm declares it wants.
 
     An arm declares `wants_week` (the window one lag earlier), `wants_lagged` (the values one lag before each target
     step) and `wants_origins` (the first target step of each window). Every arm that declares none of them gets exactly
     the batch the baseline is trained on, so a new arm cannot silently receive a different batch from the reference.
+
+    The batch is built on the device the model is on, not on the CPU. Every tensor here used to be built on the CPU
+    whatever the model was, which is invisible on `--device cpu` and fatal on `--device cuda:0`: the first batch of
+    the first epoch raised `Expected all tensors to be on the same device`. The documented GPU command was never run
+    against this repository, so nothing caught it. `device` may be passed explicitly; when it is not, the model's own
+    parameters say where the batch belongs, so there is one answer and not two.
     """
+    if device is None:
+        device = next(model.parameters()).device
     input_length, forecast_horizon = int(config["input_length"]), int(config["output_dim"])
     lag_steps = int(config.get("lag", config["N_t"]))
     origin_steps = np.asarray(split["index"])[idx]
-    x = torch.as_tensor((split["x"][idx][..., 0] - scaler.mean) / scaler.std, dtype=torch.float32)
-    y = torch.as_tensor(split["y"][idx][..., 0], dtype=torch.float32)
-    slot = torch.as_tensor((origin_steps - input_length) % int(config["N_t"]), dtype=torch.long)
+    x = torch.as_tensor((split["x"][idx][..., 0] - scaler.mean) / scaler.std, dtype=torch.float32, device=device)
+    y = torch.as_tensor(split["y"][idx][..., 0], dtype=torch.float32, device=device)
+    slot = torch.as_tensor((origin_steps - input_length) % int(config["N_t"]), dtype=torch.long, device=device)
     extra_inputs = {}
     wants_week = bool(getattr(model, "wants_week", False))
     wants_lagged = bool(getattr(model, "wants_lagged", False))
     if wants_week or wants_lagged:
         input_indices = origin_steps[:, None] + np.arange(input_length)[None, :] - input_length
         if wants_week:
-            extra_inputs["x_week"] = torch.as_tensor((raw[input_indices - lag_steps] - scaler.mean) / scaler.std, dtype=torch.float32)
+            extra_inputs["x_week"] = torch.as_tensor((raw[input_indices - lag_steps] - scaler.mean) / scaler.std, dtype=torch.float32, device=device)
         if wants_lagged:
-            extra_inputs["lagged"] = torch.as_tensor(raw[origin_steps[:, None] + np.arange(forecast_horizon)[None, :] - lag_steps], dtype=torch.float32)
+            extra_inputs["lagged"] = torch.as_tensor(raw[origin_steps[:, None] + np.arange(forecast_horizon)[None, :] - lag_steps], dtype=torch.float32, device=device)
     if bool(getattr(model, "wants_origins", False)):
-        extra_inputs["origins"] = torch.as_tensor(origin_steps, dtype=torch.long)
+        extra_inputs["origins"] = torch.as_tensor(origin_steps, dtype=torch.long, device=device)
     return x, y, slot, extra_inputs
 
 
