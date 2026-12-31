@@ -9,26 +9,26 @@ import torch
 from model.DSTFGCN import DSTFGCN, BackboneConfig  # noqa: F401  (the backbone is what a batch is built for)
 
 
-def chronological_splits(T, seq_x=12, horizon=12, bounds=(0.6, 0.8)):
+def chronological_splits(T, input_length=12, forecast_horizon=12, split_fractions=(0.6, 0.8)):
     """Dict of split -> dict(a, b, n, step) for the train, val and test windows of a series of length T."""
-    edges = {"train": (0, int(T * bounds[0])),
-             "val": (int(T * bounds[0]), int(T * bounds[1])),
-             "test": (int(T * bounds[1]), T)}
-    out = {}
-    for name, (a, b) in edges.items():
-        n = (b - a) - (seq_x + horizon) + 1
-        out[name] = dict(a=a, b=b, n=n, step=np.arange(n) + a)
-    return out
+    split_edges = {"train": (0, int(T * split_fractions[0])),
+             "val": (int(T * split_fractions[0]), int(T * split_fractions[1])),
+             "test": (int(T * split_fractions[1]), T)}
+    splits = {}
+    for split_name, (start_step, end_step) in split_edges.items():
+        window_count = (end_step - start_step) - (input_length + forecast_horizon) + 1
+        splits[split_name] = dict(a=start_step, b=end_step, n=window_count, step=np.arange(window_count) + start_step)
+    return splits
 
 
-def disjoint(sp, seq_x=12, horizon=12):
+def splits_are_disjoint(splits, input_length=12, forecast_horizon=12):
     """True when no target step is shared between the validation and test splits."""
-    val_last_target = int(sp["val"]["step"][-1]) + seq_x + horizon - 1
-    test_first_target = int(sp["test"]["step"][0]) + seq_x
-    return val_last_target < test_first_target
+    last_validation_target = int(splits["val"]["step"][-1]) + input_length + forecast_horizon - 1
+    first_test_target = int(splits["test"]["step"][0]) + input_length
+    return last_validation_target < first_test_target
 
 
-def make_batch_week(raw, mean_flow, std_flow, origins, seq_x=12, horizon=12, slots=2016, lag=2016, device="cpu"):
+def make_batch_week(raw, flow_mean, flow_std, origins, input_length=12, forecast_horizon=12, slot_count=2016, lag_steps=2016, device="cpu"):
     """The same batch as make_batch, plus the window one week earlier, for the data-driven temporal graph.
 
     x_week[b, t] is the flow at the same phase of the week as x[b, t]: origin - seq_x - lag + t. Every one of those
@@ -36,20 +36,20 @@ def make_batch_week(raw, mean_flow, std_flow, origins, seq_x=12, horizon=12, slo
     """
     import numpy as np
     import torch
-    o = np.asarray(origins)
-    if o.min() - lag < 0:
+    origin_steps = np.asarray(origins)
+    if origin_steps.min() - lag_steps < 0:
         raise IndexError("a week-earlier window would start before the array: origins must exceed the lag")
-    idx_x = o[:, None] + np.arange(seq_x)[None, :] - seq_x
-    idx_w = idx_x - lag
-    idx_y = o[:, None] + np.arange(horizon)[None, :]
-    x = torch.tensor((raw[idx_x] - mean_flow) / std_flow, dtype=torch.float32, device=device)
-    xw = torch.tensor((raw[idx_w] - mean_flow) / std_flow, dtype=torch.float32, device=device)
-    y = torch.tensor(raw[idx_y], dtype=torch.float32, device=device)
-    slot = torch.tensor((o - seq_x) % slots, dtype=torch.long, device=device)
-    return x, xw, y, slot
+    input_indices = origin_steps[:, None] + np.arange(input_length)[None, :] - input_length
+    week_indices = input_indices - lag_steps
+    target_indices = origin_steps[:, None] + np.arange(forecast_horizon)[None, :]
+    x = torch.tensor((raw[input_indices] - flow_mean) / flow_std, dtype=torch.float32, device=device)
+    week_earlier_window = torch.tensor((raw[week_indices] - flow_mean) / flow_std, dtype=torch.float32, device=device)
+    targets = torch.tensor(raw[target_indices], dtype=torch.float32, device=device)
+    slots = torch.tensor((origin_steps - input_length) % slot_count, dtype=torch.long, device=device)
+    return x, week_earlier_window, targets, slots
 
 
-def make_batch_week_lagged(raw, mean_flow, std_flow, origins, seq_x=12, horizon=12, slots=2016, lag=2016,
+def make_batch_week_lagged(raw, flow_mean, flow_std, origins, input_length=12, forecast_horizon=12, slot_count=2016, lag_steps=2016,
                            device="cpu"):
     """make_batch_week, plus the values one lag before each target step.
 
@@ -59,36 +59,36 @@ def make_batch_week_lagged(raw, mean_flow, std_flow, origins, seq_x=12, horizon=
     """
     import numpy as np
     import torch
-    o = np.asarray(origins)
-    if o.min() - lag < 0:
+    origin_steps = np.asarray(origins)
+    if origin_steps.min() - lag_steps < 0:
         raise IndexError("a week-earlier window would start before the array: origins must exceed the lag")
-    idx_x = o[:, None] + np.arange(seq_x)[None, :] - seq_x
-    idx_w = idx_x - lag
-    idx_y = o[:, None] + np.arange(horizon)[None, :]
-    x = torch.tensor((raw[idx_x] - mean_flow) / std_flow, dtype=torch.float32, device=device)
-    xw = torch.tensor((raw[idx_w] - mean_flow) / std_flow, dtype=torch.float32, device=device)
-    lagged = torch.tensor(raw[idx_y - lag], dtype=torch.float32, device=device)
-    y = torch.tensor(raw[idx_y], dtype=torch.float32, device=device)
-    slot = torch.tensor((o - seq_x) % slots, dtype=torch.long, device=device)
-    return x, xw, lagged, y, slot
+    input_indices = origin_steps[:, None] + np.arange(input_length)[None, :] - input_length
+    week_indices = input_indices - lag_steps
+    target_indices = origin_steps[:, None] + np.arange(forecast_horizon)[None, :]
+    x = torch.tensor((raw[input_indices] - flow_mean) / flow_std, dtype=torch.float32, device=device)
+    week_earlier_window = torch.tensor((raw[week_indices] - flow_mean) / flow_std, dtype=torch.float32, device=device)
+    lagged_values = torch.tensor(raw[target_indices - lag_steps], dtype=torch.float32, device=device)
+    targets = torch.tensor(raw[target_indices], dtype=torch.float32, device=device)
+    slots = torch.tensor((origin_steps - input_length) % slot_count, dtype=torch.long, device=device)
+    return x, week_earlier_window, lagged_values, targets, slots
 
 
-def make_batch(raw, mean_flow, std_flow, origins, seq_x=12, horizon=12, slots=2016, device="cpu"):
+def make_batch(raw, flow_mean, flow_std, origins, input_length=12, forecast_horizon=12, slot_count=2016, device="cpu"):
     """The batch an arm that asks for nothing extra receives: x (B, seq_x, N) standardised, y (B, horizon, N) raw.
 
     `model_batch` dispatches here for every arm that declares no `wants_*` flag, and `batch_for` builds the same three
     tensors from a split file; a test checks that the two agree, so the plain path cannot rot unnoticed.
     """
-    o = np.asarray(origins)
-    idx_x = o[:, None] + np.arange(seq_x)[None, :] - seq_x
-    idx_y = o[:, None] + np.arange(horizon)[None, :]
-    x = torch.tensor((raw[idx_x] - mean_flow) / std_flow, dtype=torch.float32, device=device)
-    y = torch.tensor(raw[idx_y], dtype=torch.float32, device=device)
-    slot = torch.tensor((o - seq_x) % slots, dtype=torch.long, device=device)
-    return x, y, slot
+    origin_steps = np.asarray(origins)
+    input_indices = origin_steps[:, None] + np.arange(input_length)[None, :] - input_length
+    target_indices = origin_steps[:, None] + np.arange(forecast_horizon)[None, :]
+    x = torch.tensor((raw[input_indices] - flow_mean) / flow_std, dtype=torch.float32, device=device)
+    targets = torch.tensor(raw[target_indices], dtype=torch.float32, device=device)
+    slots = torch.tensor((origin_steps - input_length) % slot_count, dtype=torch.long, device=device)
+    return x, targets, slots
 
 
-def model_batch(model, raw, mean_flow, std_flow, origins, seq_x=12, horizon=12, slots=2016, lag=None, device="cpu"):
+def model_batch(model, raw, flow_mean, flow_std, origins, input_length=12, forecast_horizon=12, slot_count=2016, lag_steps=None, device="cpu"):
     """Build a batch, and the extra inputs this arm declares it wants, in one place.
 
     An arm declares `wants_week` (the window one lag earlier), `wants_lagged` (the values one lag before each target
@@ -98,28 +98,28 @@ def model_batch(model, raw, mean_flow, std_flow, origins, seq_x=12, horizon=12, 
     wants_week = bool(getattr(model, "wants_week", False))
     wants_lagged = bool(getattr(model, "wants_lagged", False))
     wants_origins = bool(getattr(model, "wants_origins", False))
-    o = np.asarray(origins)
+    origin_steps = np.asarray(origins)
     if not (wants_week or wants_lagged):
-        x, y, s = make_batch(raw, mean_flow, std_flow, o, seq_x, horizon, slots, device)
-        kw = {}
+        x, y, slots = make_batch(raw, flow_mean, flow_std, origin_steps, input_length, forecast_horizon, slot_count, device)
+        extra_inputs = {}
         if wants_origins:
-            kw["origins"] = torch.as_tensor(o, dtype=torch.long, device=device)
-        return x, y, s, kw
-    lag = int(slots if lag is None else lag)
-    x, x_week, lagged, y, s = make_batch_week_lagged(raw, mean_flow, std_flow, o, seq_x, horizon, slots, lag, device)
-    kw = {}
+            extra_inputs["origins"] = torch.as_tensor(origin_steps, dtype=torch.long, device=device)
+        return x, y, slots, extra_inputs
+    lag_steps = int(slot_count if lag_steps is None else lag_steps)
+    x, week_earlier_window, lagged, y, slots = make_batch_week_lagged(raw, flow_mean, flow_std, origin_steps, input_length, forecast_horizon, slot_count, lag_steps, device)
+    extra_inputs = {}
     if wants_week:
-        kw["x_week"] = x_week
+        extra_inputs["x_week"] = week_earlier_window
     if wants_lagged:
-        kw["lagged"] = lagged
+        extra_inputs["lagged"] = lagged
     if wants_origins:
-        kw["origins"] = torch.as_tensor(o, dtype=torch.long, device=device)
-    return x, y, s, kw
+        extra_inputs["origins"] = torch.as_tensor(origin_steps, dtype=torch.long, device=device)
+    return x, y, slots, extra_inputs
 
 
 
 @torch.no_grad()
-def gate_stats(model, raw, sp, mean_flow, std_flow, adj, seq_x=12, horizon=12, slots=2016, device="cpu"):
+def gate_stats(model, raw, splits, flow_mean, flow_std, adjacency, input_length=12, forecast_horizon=12, slot_count=2016, device="cpu"):
     """One validation batch through an arm that has a gate, and the arm's own diagnostics for it.
 
     Logged every epoch because the question "has the gate opened before its schedule says it should" is the one that
@@ -128,22 +128,22 @@ def gate_stats(model, raw, sp, mean_flow, std_flow, adj, seq_x=12, horizon=12, s
     """
     if not hasattr(model, "diagnostics"):
         return None
-    steps = np.asarray(sp["val"]["step"]) + seq_x
-    if len(steps) == 0:
+    origin_steps = np.asarray(splits["val"]["step"]) + input_length
+    if len(origin_steps) == 0:
         return None
     was_training = model.training
     model.eval()
     try:
-        x, y, s, kw = model_batch(model, raw, mean_flow, std_flow, steps[:16], seq_x, horizon, slots,
-                                  lag=slots, device=device)
-        model(x, slot=s, adjacency=adj, **kw)
+        x, y, slots, extra_inputs = model_batch(model, raw, flow_mean, flow_std, origin_steps[:16], input_length, forecast_horizon, slot_count,
+                                  lag_steps=slot_count, device=device)
+        model(x, slot=slots, adjacency=adjacency, **extra_inputs)
         return model.diagnostics() or None
     finally:
         if was_training:
             model.train()
 
 
-def masked_mape(pred, real, floor=1e-3):
+def masked_mape(predictions, targets, mape_floor=1e-3):
     """MAPE exactly as the released implementation defines it, so our number and the published one are the same number.
 
     `util.masked_mape(preds, labels, null_val=0.0)` at commit 85d8659: the mask is the cells whose target is not
@@ -156,63 +156,63 @@ def masked_mape(pred, real, floor=1e-3):
     value is 1, and the measured value with and without the floor is identical to four decimals
     (docs/mape-definition.md).
     """
-    mask = (real != 0).astype(np.float64)
-    mask = mask / max(float(mask.mean()), 1e-8)
+    scored_mask = (targets != 0).astype(np.float64)
+    scored_mask = scored_mask / max(float(scored_mask.mean()), 1e-8)
     with np.errstate(divide="ignore", invalid="ignore"):        # a zero target is 0/0 here and dropped by the mask
-        term = np.abs(np.asarray(pred, dtype=np.float64) - np.asarray(real, dtype=np.float64)) \
-            / np.clip(np.asarray(real, dtype=np.float64), floor, None)
-        return float(np.nan_to_num(term * mask).mean()) * 100.0
+        percentage_error = np.abs(np.asarray(predictions, dtype=np.float64) - np.asarray(targets, dtype=np.float64)) \
+            / np.clip(np.asarray(targets, dtype=np.float64), mape_floor, None)
+        return float(np.nan_to_num(percentage_error * scored_mask).mean()) * 100.0
 
 
-def mape_over_horizons(pred, real):
+def mape_over_horizons(predictions, targets):
     """The reported MAPE: per horizon, then the mean over horizons, as the released test loop does it."""
-    return float(np.mean([masked_mape(pred[:, h], real[:, h]) for h in range(np.shape(real)[1])]))
+    return float(np.mean([masked_mape(predictions[:, h], targets[:, h]) for h in range(np.shape(targets)[1])]))
 
 
-def copy_cells(raw, origins, horizon=12, lag=2016):
+def copy_cells(raw, origins, horizon=12, lag_steps=2016):
     """(n, H, N) bool: the target cell equals the value one lag earlier."""
-    steps = np.asarray(origins)[:, None] + np.arange(horizon)[None, :]
-    return raw[steps] == raw[steps - lag]
+    target_steps = np.asarray(origins)[:, None] + np.arange(horizon)[None, :]
+    return raw[target_steps] == raw[target_steps - lag_steps]
 
 
-def score(pred, real, copy, per_horizon=True):
+def score(predictions, targets, copy_mask, keep_per_horizon=True):
     """MAE on all cells, on copy cells and on the rest."""
-    mask = real != 0
-    out = {}
+    scored_mask = targets != 0
+    results = {}
 
-    def mae(p, m, r=None):
-        r = real if r is None else r
+    def mean_absolute_error(p, m, r=None):
+        r = targets if r is None else r
         n = max(int(m.sum()), 1)
         return float((np.abs(p - r) * m).sum() / n)
 
-    out["mae_all"] = mae(pred, mask)
-    out["mae_copy"] = mae(pred, mask & copy)
-    out["mae_noncopy"] = mae(pred, mask & ~copy)
-    out["cells_all"] = int(mask.sum())
-    out["cells_copy"] = int((mask & copy).sum())
-    if per_horizon:
-        out["per_horizon"] = [mae(pred[:, h], mask[:, h], real[:, h]) for h in range(pred.shape[1])]
-    return out
+    results["mae_all"] = mean_absolute_error(predictions, scored_mask)
+    results["mae_copy"] = mean_absolute_error(predictions, scored_mask & copy_mask)
+    results["mae_noncopy"] = mean_absolute_error(predictions, scored_mask & ~copy_mask)
+    results["cells_all"] = int(scored_mask.sum())
+    results["cells_copy"] = int((scored_mask & copy_mask).sum())
+    if keep_per_horizon:
+        results["per_horizon"] = [mean_absolute_error(predictions[:, h], scored_mask[:, h], targets[:, h]) for h in range(predictions.shape[1])]
+    return results
 
 
-def gate_quality(fire, copy, real):
+def gate_quality(gate_fires, copy_mask, targets):
     """Precision and recall of the gate's decisions against the true copy cells."""
-    mask = real != 0
-    tp = int((fire & copy & mask).sum())
-    fp = int((fire & ~copy & mask).sum())
-    fn = int((~fire & copy & mask).sum())
-    return dict(precision=tp / max(tp + fp, 1), recall=tp / max(tp + fn, 1), tp=tp, fp=fp, fn=fn)
+    scored_mask = targets != 0
+    true_positives = int((gate_fires & copy_mask & scored_mask).sum())
+    false_positives = int((gate_fires & ~copy_mask & scored_mask).sum())
+    false_negatives = int((~gate_fires & copy_mask & scored_mask).sum())
+    return dict(precision=true_positives / max(true_positives + false_positives, 1), recall=true_positives / max(true_positives + false_negatives, 1), tp=true_positives, fp=false_positives, fn=false_negatives)
 
 
 PER_DAY = 288          # five-minute samples in a day
 
 
-def day_blocks(origins, horizon=12, per_day=PER_DAY):
+def day_blocks(origins, horizon=12, steps_per_day=PER_DAY):
     """Which target day each forecast window ends on."""
-    return (np.asarray(origins) + horizon) // per_day
+    return (np.asarray(origins) + horizon) // steps_per_day
 
 
-def paired_bootstrap(err_a, err_b, mask, blocks, reps=2000, seed=0):
+def paired_bootstrap(error_a, error_b, cell_mask, day_block_index, bootstrap_reps=2000, seed=0):
     """Mean change err_b - err_a and its 95 per cent interval, resampling whole days.
 
     The statistic is a ratio of sums, not a mean of day means: MAE is total error over total cells, so a resample
@@ -221,24 +221,24 @@ def paired_bootstrap(err_a, err_b, mask, blocks, reps=2000, seed=0):
     many nonzero cells they hold, and it is not the statistic the point estimate reports. Both sides of the
     comparison use the same resample, so the pairing is preserved.
     """
-    mask = np.asarray(mask, bool)
+    cell_mask = np.asarray(cell_mask, bool)
     # only scored cells count: zero the rest before summing, so a cell with no target cannot carry error
-    err_a = np.asarray(err_a, float) * mask
-    err_b = np.asarray(err_b, float) * mask
-    blocks = np.asarray(blocks)
-    ud, idx = np.unique(blocks, return_inverse=True)
+    error_a = np.asarray(error_a, float) * cell_mask
+    error_b = np.asarray(error_b, float) * cell_mask
+    day_block_index = np.asarray(day_block_index)
+    unique_blocks, block_index = np.unique(day_block_index, return_inverse=True)
     # per-block sums of each arm's error and of the cell count, then a ratio over the drawn blocks
-    sum_a = np.bincount(idx, weights=err_a.reshape(len(err_a), -1).sum(axis=1), minlength=len(ud))
-    sum_b = np.bincount(idx, weights=err_b.reshape(len(err_b), -1).sum(axis=1), minlength=len(ud))
-    cells = np.bincount(idx, weights=mask.reshape(len(mask), -1).sum(axis=1), minlength=len(ud))
-    point = float((sum_b.sum() - sum_a.sum()) / max(cells.sum(), 1))
-    rng = np.random.default_rng(seed)
-    pick = rng.integers(0, len(ud), size=(reps, len(ud)))
-    num = (sum_b[pick] - sum_a[pick]).sum(axis=1)
-    den = np.maximum(cells[pick].sum(axis=1), 1)
-    bs = num / den
-    lo, hi = np.percentile(bs, [2.5, 97.5])
-    return dict(change=point, lo=float(lo), hi=float(hi), days=int(len(ud)))
+    error_sum_a = np.bincount(block_index, weights=error_a.reshape(len(error_a), -1).sum(axis=1), minlength=len(unique_blocks))
+    error_sum_b = np.bincount(block_index, weights=error_b.reshape(len(error_b), -1).sum(axis=1), minlength=len(unique_blocks))
+    cell_counts = np.bincount(block_index, weights=cell_mask.reshape(len(cell_mask), -1).sum(axis=1), minlength=len(unique_blocks))
+    point_estimate = float((error_sum_b.sum() - error_sum_a.sum()) / max(cell_counts.sum(), 1))
+    generator = np.random.default_rng(seed)
+    draws = generator.integers(0, len(unique_blocks), size=(bootstrap_reps, len(unique_blocks)))
+    numerator = (error_sum_b[draws] - error_sum_a[draws]).sum(axis=1)
+    denominator = np.maximum(cell_counts[draws].sum(axis=1), 1)
+    bootstrap_changes = numerator / denominator
+    lower_bound, upper_bound = np.percentile(bootstrap_changes, [2.5, 97.5])
+    return dict(change=point_estimate, lo=float(lower_bound), hi=float(upper_bound), days=int(len(unique_blocks)))
 
 
 class StandardScaler:
@@ -247,11 +247,11 @@ class StandardScaler:
     def __init__(self, mean, std):
         self.mean, self.std = float(mean), float(std)
 
-    def transform(self, x):
-        return (x - self.mean) / self.std
+    def transform(self, values):
+        return (values - self.mean) / self.std
 
-    def inverse_transform(self, x):
-        return x * self.std + self.mean
+    def inverse_transform(self, values):
+        return values * self.std + self.mean
 
 
 class DataLoader:
@@ -263,52 +263,52 @@ class DataLoader:
     """
 
     def __init__(self, path, batch_size, shuffle=True, drop_last=False):
-        z = np.load(path)
-        self.x = np.asarray(z["x"], dtype=np.float64)
-        self.y = np.asarray(z["y"], dtype=np.float64)
-        self.index = np.asarray(z["index"], dtype=np.int64)
+        split_file = np.load(path)
+        self.x = np.asarray(split_file["x"], dtype=np.float64)
+        self.y = np.asarray(split_file["y"], dtype=np.float64)
+        self.index = np.asarray(split_file["index"], dtype=np.int64)
         self.batch_size = int(batch_size)
         self.shuffle = bool(shuffle)
         self.drop_last = bool(drop_last)
-        self.order = np.arange(len(self.index))
+        self.visit_order = np.arange(len(self.index))
 
     def __len__(self):
         return len(self.index) // self.batch_size if self.drop_last else -(-len(self.index) // self.batch_size)
 
-    def shuffle_(self):
+    def reshuffle(self):
         if self.shuffle:
-            self.order = np.random.permutation(len(self.index))
+            self.visit_order = np.random.permutation(len(self.index))
 
-    shuffle = shuffle_          # the published repository calls it `shuffle()`
+    shuffle = reshuffle          # the published repository calls it `shuffle()`
 
     def get_iterator(self):
-        for i in range(0, len(self.order), self.batch_size):
-            idx = self.order[i:i + self.batch_size]
-            if len(idx) < self.batch_size and self.drop_last:
+        for start in range(0, len(self.visit_order), self.batch_size):
+            batch_indices = self.visit_order[start:start + self.batch_size]
+            if len(batch_indices) < self.batch_size and self.drop_last:
                 continue
-            yield self.x[idx], self.y[idx], self.index[idx]
+            yield self.x[batch_indices], self.y[batch_indices], self.index[batch_indices]
 
 
-def load_dataset(dataset_dir, batch_size, shuffle=True):
+def load_dataset(data_directory, batch_size, shuffle=True):
     """The three splits and the scaler, from data/<DS>/{train,val,test}.npz written by pre_process_data.py."""
     import os
-    loaders = {name: DataLoader(os.path.join(dataset_dir, f"{name}.npz"), batch_size, shuffle=shuffle)
+    splits = {name: DataLoader(os.path.join(data_directory, f"{name}.npz"), batch_size, shuffle=shuffle)
                for name in ("train", "val", "test")}
-    tr = loaders["train"]
-    scaler = StandardScaler(tr.x.mean(), tr.x.std())
-    return dict(train_loader=loaders["train"], val_loader=loaders["val"], test_loader=loaders["test"],
-                scaler=scaler, y_test=loaders["test"].y)
+    training_split = splits["train"]
+    scaler = StandardScaler(training_split.x.mean(), training_split.x.std())
+    return dict(train_loader=splits["train"], val_loader=splits["val"], test_loader=splits["test"],
+                scaler=scaler, y_test=splits["test"].y)
 
 
-def masked_mae(preds, labels, null_val=0.0):
+def masked_mae(predictions, targets, null_value=0.0):
     """MAE over the cells whose target is not null, in the units the caller passes."""
-    mask = (np.asarray(labels) != null_val)
-    return float(np.abs(np.asarray(preds) - np.asarray(labels))[mask].mean())
+    scored_mask = (np.asarray(targets) != null_value)
+    return float(np.abs(np.asarray(predictions) - np.asarray(targets))[scored_mask].mean())
 
 
-def masked_rmse(preds, labels, null_val=0.0):
-    mask = (np.asarray(labels) != null_val)
-    return float(np.sqrt(((np.asarray(preds) - np.asarray(labels)) ** 2)[mask].mean()))
+def masked_rmse(predictions, targets, null_value=0.0):
+    scored_mask = (np.asarray(targets) != null_value)
+    return float(np.sqrt(((np.asarray(predictions) - np.asarray(targets)) ** 2)[scored_mask].mean()))
 
 
 def metric(pred, real):
@@ -323,35 +323,35 @@ def batch_for(model, split, idx, raw, scaler, config):
     step) and `wants_origins` (the first target step of each window). Every arm that declares none of them gets exactly
     the batch the baseline is trained on, so a new arm cannot silently receive a different batch from the reference.
     """
-    T, H = int(config["input_length"]), int(config["output_dim"])
-    lag = int(config.get("lag", config["N_t"]))
-    t = np.asarray(split["index"])[idx]
+    input_length, forecast_horizon = int(config["input_length"]), int(config["output_dim"])
+    lag_steps = int(config.get("lag", config["N_t"]))
+    origin_steps = np.asarray(split["index"])[idx]
     x = torch.as_tensor((split["x"][idx][..., 0] - scaler.mean) / scaler.std, dtype=torch.float32)
     y = torch.as_tensor(split["y"][idx][..., 0], dtype=torch.float32)
-    slot = torch.as_tensor((t - T) % int(config["N_t"]), dtype=torch.long)
-    kw = {}
+    slot = torch.as_tensor((origin_steps - input_length) % int(config["N_t"]), dtype=torch.long)
+    extra_inputs = {}
     wants_week = bool(getattr(model, "wants_week", False))
     wants_lagged = bool(getattr(model, "wants_lagged", False))
     if wants_week or wants_lagged:
-        idx_x = t[:, None] + np.arange(T)[None, :] - T
+        input_indices = origin_steps[:, None] + np.arange(input_length)[None, :] - input_length
         if wants_week:
-            kw["x_week"] = torch.as_tensor((raw[idx_x - lag] - scaler.mean) / scaler.std, dtype=torch.float32)
+            extra_inputs["x_week"] = torch.as_tensor((raw[input_indices - lag_steps] - scaler.mean) / scaler.std, dtype=torch.float32)
         if wants_lagged:
-            kw["lagged"] = torch.as_tensor(raw[t[:, None] + np.arange(H)[None, :] - lag], dtype=torch.float32)
+            extra_inputs["lagged"] = torch.as_tensor(raw[origin_steps[:, None] + np.arange(forecast_horizon)[None, :] - lag_steps], dtype=torch.float32)
     if bool(getattr(model, "wants_origins", False)):
-        kw["origins"] = torch.as_tensor(t, dtype=torch.long)
-    return x, y, slot, kw
+        extra_inputs["origins"] = torch.as_tensor(origin_steps, dtype=torch.long)
+    return x, y, slot, extra_inputs
 
 
-def masked_huber(preds, labels, null_val=0.0, rho=1.0):
+def masked_huber(predictions, targets, null_value=0.0, huber_delta=1.0):
     """Huber on the cells whose target is not null, with the mask renormalised so its mean is 1.
 
     The renormalisation is what keeps the loss scale independent of how many zeros a batch happens to contain, which
     matters because a zero in these arrays is missing, not a measurement.
     """
-    mask = (labels != null_val).float()
-    if float(mask.sum()) == 0.0:
-        return (preds * 0.0).sum()
-    mask = mask / mask.mean()
-    e = (preds - labels).abs()
-    return (torch.where(e > rho, e - 0.5 * rho, (0.5 / rho) * e ** 2) * mask).mean()
+    scored_mask = (targets != null_value).float()
+    if float(scored_mask.sum()) == 0.0:
+        return (predictions * 0.0).sum()
+    scored_mask = scored_mask / scored_mask.mean()
+    absolute_error = (predictions - targets).abs()
+    return (torch.where(absolute_error > huber_delta, absolute_error - 0.5 * huber_delta, (0.5 / huber_delta) * absolute_error ** 2) * scored_mask).mean()

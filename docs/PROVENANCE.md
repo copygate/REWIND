@@ -20,7 +20,7 @@ The framework repository holds two exports of the same implementation, the r2 tr
 process, and the result:
 
 * **486,286 parameters in both**, and the `state_dict` key sets are identical: nothing on one side only;
-* six keys differ in shape, all of them `residual_convs.N.weight`, `Conv1d` against `Conv2d` on the unused module the
+* six keys differ in shape, all of them `unused_residual_convs.N.weight`, `Conv1d` against `Conv2d` on the unused module the
   release registers and never applies, with the same element count;
 * after reshaping those six, `load_state_dict(strict=True)` matches every key and the two models produce
   **bit-identical outputs** on 24 real PeMS08 windows at two different slot sets (`torch.equal` true);
@@ -38,7 +38,7 @@ the only places where `model/` differs from the commit above.
 
 | where | before | after | why |
 | --- | --- | --- | --- |
-| `TemporalGraph.__init__` | `init_std=0.5` | `init_std=1.0` | the released implementation initialises the temporal graph's factors at 1.0, and matching the release is the point of this backbone. The class docstring keeps its measurement of what 1.0 costs at initialisation, because a correction should carry its price |
+| `TemporalGraph.__init__` | `initial_std=0.5` | `initial_std=1.0` | the released implementation initialises the temporal graph's factors at 1.0, and matching the release is the point of this backbone. The class docstring keeps its measurement of what 1.0 costs at initialisation, because a correction should carry its price |
 | `DSTFBlock.forward` | dropout on the spatial branch only | dropout on the temporal branch too | the release applies it to both |
 
 ## What was deliberately not taken
@@ -61,3 +61,28 @@ numbers, and no preset that could quietly stand in for them.
 The diffusion convolution is Li et al. (2017), the causal temporal convolution is Bai et al. (2018) with the gated
 activation of Wu et al. (2019), and the periodic temporal graph is the paper's own Eq. 4. A reader who wants to check
 our reading against theirs has the citation for each piece in the module that implements it.
+
+## Identifiers, and why the state dict keys changed
+
+Every identifier in this repository was rewritten to a name that states what it is (the full table is
+`docs/RENAME.md`). It was a rename and nothing else: `tests/test_rename_preserves_structure.py` parses every file,
+replaces every identifier with one placeholder and compares the result with `tests/rename_structure_before.json`,
+which holds the tree as it was before the rewrite. Operators, constants, defaults, argument order, docstrings and
+the structure of every statement are identical; only names moved.
+
+Two consequences worth stating rather than discovering:
+
+* **`nn.Module` attribute names are `state_dict` keys, and they changed.** A checkpoint saved before the rename does
+  not load into this tree: the parameter names differ (`residual_convs` is now `unused_residual_convs`, `head` is
+  `output_projection`, `tcn` is `temporal_conv`, `fc` is `projection`, and so on). Nothing is lost, because this
+  repository ships no released checkpoint; a run directory from before the rename keeps its own predictions, which
+  is what `report.py` scores.
+* **The buffer names changed too**, for the same reason: `RepeatEvidence` registers `recent_match_rate` and
+  `buffers_fitted` where it used to register `recent_rate` and `fitted`, and the names in `REWIND.prepare`'s freeze
+  list changed with them.
+
+The paper's symbols were kept: `d_s`, `d_t`, `K`, `L`, `T`, the Tucker rank letters `H, L, J, K` and the factor
+names `w_t, w_n, w_s, w_e`, because the code has to read against the paper a reader is holding. The tensor-shape
+letters `B, N, T, d, C, H` were kept for the same reason at the smaller scale: every docstring in `model/` defines
+them at first use, and a docstring that says `(B, N, T, d)` over a parameter called `block_input` would be worse
+documentation than the letter is.

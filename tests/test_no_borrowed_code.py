@@ -21,12 +21,12 @@ ALLOWED = {"torch", "numpy", "math", "dataclasses", "typing", "functools", "iter
            "__future__", "model", "util", "engine", "artifacts", "report", "train", "pre_process_data", "oracle_tilt"}
 
 
-def _imports(path):
+def module_imports(path):
     tree = ast.parse(path.read_text())
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            for a in node.names:
-                yield a.name.split(".")[0], node.lineno
+            for alias in node.names:
+                yield alias.name.split(".")[0], node.lineno
         elif isinstance(node, ast.ImportFrom):
             if node.level:                      # a relative import stays inside this repository
                 continue
@@ -35,29 +35,29 @@ def _imports(path):
 
 
 def test_no_vendor_directory():
-    found = [str(p) for p in ROOT.rglob("vendor") if p.is_dir() and ".git" not in p.parts]
-    print(f"[provenance] vendor directories: {found}")
-    assert not found, f"a vendored directory is back: {found}. This repository's claim is that the code is ours."
+    found_directories = [str(p) for p in ROOT.rglob("vendor") if p.is_dir() and ".git" not in p.parts]
+    print(f"[provenance] vendor directories: {found_directories}")
+    assert not found_directories, f"a vendored directory is back: {found_directories}. This repository's claim is that the code is ours."
 
 
 def test_every_import_from_the_model_is_declared():
     offenders = []
     for path in MODEL.glob("*.py"):
-        for name, line in _imports(path):
-            if name not in ALLOWED:
-                offenders.append(f"{path.name}:{line} imports {name!r}")
+        for module_name, line_number in module_imports(path):
+            if module_name not in ALLOWED:
+                offenders.append(f"{path.name}:{line_number} imports {module_name!r}")
     print(f"[provenance] imports checked: {len(list(MODEL.glob('*.py')))} modules, offenders {offenders}")
     assert not offenders, ("an import out of model/ is neither the standard library, torch, numpy nor ours: "
                            + "; ".join(offenders))
 
 
 def test_the_model_does_not_point_at_anyone_elses_repository():
-    needles = ("SYLan2019", "github.com/SYLan", "DSTFGCN.git", "site-packages/DSTFGCN")
+    forbidden_references = ("SYLan2019", "github.com/SYLan", "DSTFGCN.git", "site-packages/DSTFGCN")
     hits = []
     for path in list(MODEL.rglob("*.py")) + [ROOT / "README.md"]:
-        text = path.read_text()
-        for needle in needles:
-            if needle in text and path.name != "PROVENANCE.md":
-                hits.append(f"{path.name}: {needle}")
+        contents = path.read_text()
+        for reference in forbidden_references:
+            if reference in contents and path.name != "PROVENANCE.md":
+                hits.append(f"{path.name}: {reference}")
     print(f"[provenance] references to the authors' repository in code: {hits}")
     assert not hits, f"a module points at the authors' repository: {hits}"

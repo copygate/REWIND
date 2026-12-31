@@ -160,7 +160,10 @@ notebooks/             one Colab notebook that runs the commands above
 
 ## Cite
 
-If you use this repository or would like to refer the paper behind the backbone, please use the following BibTeX entry
+Cite Pan et al. for the architecture the backbone reimplements, and cite the entry below for this code. The paper
+behind this model is not published yet, so the software entry is what to cite in the meantime.
+
+If you use the backbone's architecture, cite the paper it reimplements:
 
 ```
 @article{DSTFGCN,
@@ -171,6 +174,18 @@ volume = {201},
 pages = {108989},
 year = {2026},
 doi = {https://doi.org/10.1016/j.neunet.2026.108989}}
+```
+
+If you use this code, cite it:
+
+```
+@misc{rewind2026,
+author = {Mugahed, Abdulkhalek},
+title = {REWIND: REusing Weekly INput Data for Traffic Flow Forecasting},
+year = {2026},
+howpublished = {\url{https://github.com/copygate/REWIND}},
+note = {The paper behind this model is not yet published; cite this entry in the meantime}
+}
 ```
 
 The architecture is cited; the code is not copied. There is no vendored copy of the authors' release in this

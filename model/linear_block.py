@@ -12,10 +12,10 @@ from torch import nn
 class LinearBlock(nn.Module):
     """Feature transformation of the block's input, Eq. 11: Z_lin = FC(X)."""
 
-    def __init__(self, channels):
+    def __init__(self, feature_width):
         super().__init__()
-        self.fc = nn.Linear(channels, channels)
+        self.projection = nn.Linear(feature_width, feature_width)
 
     def forward(self, x):
-        return self.fc(x)
+        return self.projection(x)
 

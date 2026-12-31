@@ -16,30 +16,30 @@ import os
 import numpy as np
 
 import report as report_module
-from test_learning import _dataset, _train
+from test_learning import synthetic_dataset, train_arm
 
 
 def test_the_report_reproduces_the_run_it_scores(tmp_path):
-    cfg, raw = _dataset(tmp_path)
-    base = _train(cfg, "base")
-    arm = _train(cfg, "rewind")
-    blind = _train(cfg, "rewind_blind")
+    config_path, array = synthetic_dataset(tmp_path)
+    base_run = train_arm(config_path, "base")
+    arm_run = train_arm(config_path, "rewind")
+    blind_run = train_arm(config_path, "rewind_blind")
 
-    out = tmp_path / "report.json"
-    report_module.main(["--config_path", cfg, "--arm-run", arm, "--base-run", base, "--blind-run", blind,
-                        "--out", str(out)])
-    rep = json.load(open(out))
-    metrics = json.load(open(os.path.join(arm, "metrics.json")))
-    saved = np.load(os.path.join(arm, "preds_best.npz"))
+    out_path = tmp_path / "report.json"
+    report_module.main(["--config_path", config_path, "--arm-run", arm_run, "--base-run", base_run, "--blind-run", blind_run,
+                        "--out", str(out_path)])
+    report_body = json.load(open(out_path))
+    recorded_metrics = json.load(open(os.path.join(arm_run, "metrics.json")))
+    saved_predictions = np.load(os.path.join(arm_run, "preds_best.npz"))
 
     # the number the report attributes to the arm, on all cells, is the number the run recorded
-    overall = next(c for c in rep["comparisons"] if c["name"].startswith("all cells: REWIND - base"))
-    assert abs(overall["mae_b"] - metrics["test_at_best"]["mae"]) < 1e-3, (
-        f"the report scores the arm at {overall['mae_b']} but the run recorded {metrics['test_at_best']['mae']}")
+    overall_comparison = next(c for c in report_body["comparisons"] if c["name"].startswith("all cells: REWIND - base"))
+    assert abs(overall_comparison["mae_b"] - recorded_metrics["test_at_best"]["mae"]) < 1e-3, (
+        f"the report scores the arm at {overall_comparison['mae_b']} but the run recorded {recorded_metrics['test_at_best']['mae']}")
 
     # and the gate it reports is the gate the run saved, not a rebuilt arm with the schedule reset
-    assert rep["gate"]["mean_weight"] == round(float(saved["weight"].mean()), 4), (
-        f"report mean weight {rep['gate']['mean_weight']} vs saved {float(saved['weight'].mean()):.4f}")
+    assert report_body["gate"]["mean_weight"] == round(float(saved_predictions["weight"].mean()), 4), (
+        f"report mean weight {report_body['gate']['mean_weight']} vs saved {float(saved_predictions['weight'].mean()):.4f}")
 
-    print(f"[report] arm {overall['mae_b']} vs metrics {metrics['test_at_best']['mae']} | "
-          f"gate mean {rep['gate']['mean_weight']} | verdict {rep['verdict']['overall'][:40]}")
+    print(f"[report] arm {overall_comparison['mae_b']} vs metrics {recorded_metrics['test_at_best']['mae']} | "
+          f"gate mean {report_body['gate']['mean_weight']} | verdict {report_body['verdict']['overall'][:40]}")

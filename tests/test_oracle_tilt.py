@@ -12,26 +12,26 @@ import pytest
 import torch
 
 import oracle_tilt
-from test_learning import _dataset, _train
+from test_learning import synthetic_dataset, train_arm
 
 
 def test_the_oracle_reports_a_schema_and_refuses_without_a_checkpoint(tmp_path):
-    cfg, raw = _dataset(tmp_path)
-    base = _train(cfg, "base")
-    out = tmp_path / "oracle.json"
-    oracle_tilt.main(["--config_path", cfg, "--run", base, "--strengths=-1,0,1", "--out", str(out)])
-    rep = json.load(open(out))
-    print(f"[oracle] base {rep['base_mae']} oracle {rep['oracle_mae']} gain {rep['oracle_gain']} "
-          f"{rep['verdict'][:30]}")
-    for key in ("base_mae", "oracle_mae", "oracle_gain", "oracle_gain_interval", "windows_improved_share",
+    config_path, array = synthetic_dataset(tmp_path)
+    base_run = train_arm(config_path, "base")
+    out_path = tmp_path / "oracle.json"
+    oracle_tilt.main(["--config_path", config_path, "--run", base_run, "--strengths=-1,0,1", "--out", str(out_path)])
+    report_body = json.load(open(out_path))
+    print(f"[oracle] base {report_body['base_mae']} oracle {report_body['oracle_mae']} gain {report_body['oracle_gain']} "
+          f"{report_body['verdict'][:30]}")
+    for required_key in ("base_mae", "oracle_mae", "oracle_gain", "oracle_gain_interval", "windows_improved_share",
                 "chosen_direction_counts", "per_direction", "verdict", "windows"):
-        assert key in rep, f"{key} missing from the oracle report"
-    assert rep["oracle_mae"] <= rep["base_mae"] + 1e-9, "the oracle is worse than no tilt, which is impossible"
-    assert rep["oracle_gain_interval"][0] <= rep["oracle_gain"] <= rep["oracle_gain_interval"][1] + 1e-6
-    assert rep["verdict"].split(":")[0] in ("DEAD", "ALIVE", "BORDERLINE")
+        assert required_key in report_body, f"{required_key} missing from the oracle report"
+    assert report_body["oracle_mae"] <= report_body["base_mae"] + 1e-9, "the oracle is worse than no tilt, which is impossible"
+    assert report_body["oracle_gain_interval"][0] <= report_body["oracle_gain"] <= report_body["oracle_gain_interval"][1] + 1e-6
+    assert report_body["verdict"].split(":")[0] in ("DEAD", "ALIVE", "BORDERLINE")
 
-    empty = tmp_path / "empty-run"
-    empty.mkdir()
-    (empty / "config.json").write_text(open(os.path.join(base, "config.json")).read())
+    empty_run = tmp_path / "empty-run"
+    empty_run.mkdir()
+    (empty_run / "config.json").write_text(open(os.path.join(base_run, "config.json")).read())
     with pytest.raises(SystemExit):
-        oracle_tilt.main(["--config_path", cfg, "--run", str(empty), "--strengths=0"])
+        oracle_tilt.main(["--config_path", config_path, "--run", str(empty_run), "--strengths=0"])

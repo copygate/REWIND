@@ -30,11 +30,11 @@ import torch
 
 
 def sha256_file(path, chunk=1 << 20):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(chunk), b""):
-            h.update(block)
-    return h.hexdigest()
+    hasher = hashlib.sha256()
+    with open(path, "rb") as file_handle:
+        for chunk_bytes in iter(lambda: file_handle.read(chunk), b""):
+            hasher.update(chunk_bytes)
+    return hasher.hexdigest()
 
 
 def git_commit(repo=None):
@@ -47,9 +47,9 @@ def git_commit(repo=None):
 
 def git_dirty(repo=None):
     try:
-        out = subprocess.run(["git", "-C", str(repo or Path(__file__).resolve().parent), "status", "--porcelain"],
+        result = subprocess.run(["git", "-C", str(repo or Path(__file__).resolve().parent), "status", "--porcelain"],
                              capture_output=True, text=True, check=True).stdout.strip()
-        return bool(out)
+        return bool(result)
     except Exception:
         return None
 
@@ -73,23 +73,23 @@ def hardware():
     return out
 
 
-def allocate_run_dir(base, run_id: str) -> Path:
+def allocate_run_dir(base_directory, run_id: str) -> Path:
     """A run directory that cannot overwrite an earlier run.
 
     A run id that already exists on disk is never reused: the new run gets `<run_id>-r2`, `-r3`, and so on. The rule
     exists because a run that overwrites another run's directory destroys the only copy of its predictions, which is
     exactly what happened to the PeMS08 reproduction before this was written.
     """
-    base = Path(base)
-    candidate = base / str(run_id)
+    base_directory = Path(base_directory)
+    candidate = base_directory / str(run_id)
     if not candidate.exists() or not any(candidate.iterdir()):
         return candidate
-    n = 2
+    suffix = 2
     while True:
-        alt = base / f"{run_id}-r{n}"
-        if not alt.exists() or not any(alt.iterdir()):
-            return alt
-        n += 1
+        alternative = base_directory / f"{run_id}-r{suffix}"
+        if not alternative.exists() or not any(alternative.iterdir()):
+            return alternative
+        suffix += 1
 
 
 class RunArtifacts:
@@ -103,18 +103,18 @@ class RunArtifacts:
       copy exists.
     """
 
-    def __init__(self, root, cfg, seed=None, data_paths=None, adjacency=None, splits=None,
-                 scalars=None, parameter_counts=None, checkpoint_rule=None, extra=None):
-        self.dir = Path(root)
-        self.dir.mkdir(parents=True, exist_ok=True)
-        self.started = time.time()
+    def __init__(self, root, config, seed=None, data_paths=None, adjacency=None, splits=None,
+                 scalars=None, parameter_counts=None, checkpoint_rule=None, extra_fields=None):
+        self.directory = Path(root)
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.started_at = time.time()
         # append, not truncate: a resumed run reopens its own directory, and the epochs before the resume are
         # part of its history. A new run always gets a directory `allocate_run_dir` proved empty, so nothing else
         # can be appended to.
-        self._history = open(self.dir / "history.jsonl", "a")
-        self.write_json("config.json", cfg)
+        self._history_file = open(self.directory / "history.jsonl", "a")
+        self.write_json("config.json", config)
         meta = {
-            "run": self.dir.name,
+            "run": self.directory.name,
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "commit": git_commit(),
             "commit_dirty": git_dirty(),
@@ -129,67 +129,67 @@ class RunArtifacts:
             "parameter_counts": parameter_counts,
             "checkpoint_rule": checkpoint_rule,
         }
-        if extra:
-            meta.update(extra)
-        self.meta = meta
+        if extra_fields:
+            meta.update(extra_fields)
+        self.metadata = meta
         self.write_json("metadata.json", meta)
         self.set_status("running")
 
-    def write_json(self, name, obj):
-        with open(self.dir / name, "w") as f:
-            json.dump(obj, f, indent=1, default=str)
+    def write_json(self, name, payload):
+        with open(self.directory / name, "w") as f:
+            json.dump(payload, f, indent=1, default=str)
 
-    def set_status(self, status, **info):
-        (self.dir / "status").write_text(status + "\n")
-        self.meta["status"] = status
-        self.meta.update(info)
-        self.write_json("metadata.json", self.meta)
+    def set_status(self, status, **extra_fields):
+        (self.directory / "status").write_text(status + "\n")
+        self.metadata["status"] = status
+        self.metadata.update(extra_fields)
+        self.write_json("metadata.json", self.metadata)
 
-    def epoch(self, index, loss, val_mae, seconds=None):
-        self._history.write(json.dumps({"epoch": int(index), "loss": float(loss), "val_mae": float(val_mae),
+    def epoch(self, epoch_index, batch_loss, validation_mae, seconds=None):
+        self._history_file.write(json.dumps({"epoch": int(epoch_index), "loss": float(batch_loss), "val_mae": float(validation_mae),
                                         "seconds": None if seconds is None else float(seconds)}) + "\n")
-        self._history.flush()
+        self._history_file.flush()
 
     def checkpoint(self, state, name):
-        torch.save(state, self.dir / f"checkpoint_{name}.pt")
+        torch.save(state, self.directory / f"checkpoint_{name}.pt")
 
     def predictions(self, name, arrays):
-        np.savez_compressed(self.dir / f"preds_{name}.npz", **arrays)
+        np.savez_compressed(self.directory / f"preds_{name}.npz", **arrays)
 
-    def metrics(self, obj):
-        self.write_json("metrics.json", obj)
+    def metrics(self, payload):
+        self.write_json("metrics.json", payload)
 
     def backup_receipt(self):
         """The Drive receipt for this run, or None when no copy has been confirmed."""
-        path = self.dir / "backup.json"
-        if not path.exists():
+        receipt_path = self.directory / "backup.json"
+        if not receipt_path.exists():
             return None
         try:
-            return json.loads(path.read_text())
+            return json.loads(receipt_path.read_text())
         except Exception:
             return None
 
-    def close(self, status="awaiting-backup", **info):
+    def close(self, status="awaiting-backup", **extra_fields):
         """Close the run. `completed` is refused unless a backup receipt exists, so an unbacked run cannot look done."""
         if status == "completed" and self.backup_receipt() is None:
             status = "awaiting-backup"
-            info["backup_required"] = "no backup.json: the predictions are not confirmed to be on Drive"
-        self._history.close()
-        info.setdefault("seconds", round(time.time() - self.started, 1))
-        self.set_status(status, **info)
+            extra_fields["backup_required"] = "no backup.json: the predictions are not confirmed to be on Drive"
+        self._history_file.close()
+        extra_fields.setdefault("seconds", round(time.time() - self.started_at, 1))
+        self.set_status(status, **extra_fields)
 
 
-def confirm_backup(run_dir, drive_files, note=None):
+def confirm_backup(run_directory, drive_files, note=None):
     """Record that a run's predictions and metrics are on Drive. The only way a run becomes `completed`."""
-    run_dir = Path(run_dir)
+    run_directory = Path(run_directory)
     receipt = {"confirmed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "drive_files": drive_files, "note": note}
-    (run_dir / "backup.json").write_text(json.dumps(receipt, indent=1, default=str))
-    status = run_dir / "status"
-    status.write_text("completed\n")
-    meta_path = run_dir / "metadata.json"
-    if meta_path.exists():
-        meta = json.loads(meta_path.read_text())
-        meta["status"] = "completed"
-        meta["backup"] = receipt
-        meta_path.write_text(json.dumps(meta, indent=1, default=str))
+    (run_directory / "backup.json").write_text(json.dumps(receipt, indent=1, default=str))
+    status_file = run_directory / "status"
+    status_file.write_text("completed\n")
+    metadata_path = run_directory / "metadata.json"
+    if metadata_path.exists():
+        metadata = json.loads(metadata_path.read_text())
+        metadata["status"] = "completed"
+        metadata["backup"] = receipt
+        metadata_path.write_text(json.dumps(metadata, indent=1, default=str))
     return receipt

@@ -24,49 +24,49 @@ import numpy as np
 SPLITS = (("train", 0.0, 0.6), ("val", 0.6, 0.8), ("test", 0.8, 1.0))
 
 
-def windows(raw, lo, hi, input_length, output_dim):
+def build_windows(raw, lo, hi, input_length, output_dim):
     """Windows whose first target step lies in [lo, hi), as the released repository builds them."""
-    first = max(lo + input_length, input_length)
-    last = hi - output_dim
-    index = np.arange(first, last + 1, dtype=np.int64)
-    x = np.stack([raw[t - input_length:t] for t in index])[:, :, :, None]
-    y = np.stack([raw[t:t + output_dim] for t in index])[:, :, :, None]
-    return x.astype(np.float32), y.astype(np.float32), index
+    first_target_step = max(lo + input_length, input_length)
+    last_target_step = hi - output_dim
+    target_steps = np.arange(first_target_step, last_target_step + 1, dtype=np.int64)
+    windows_inputs = np.stack([raw[t - input_length:t] for t in target_steps])[:, :, :, None]
+    windows_targets = np.stack([raw[t:t + output_dim] for t in target_steps])[:, :, :, None]
+    return windows_inputs.astype(np.float32), windows_targets.astype(np.float32), target_steps
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--dataset", default="PEMS08")
-    ap.add_argument("--data", default=None, help="folder holding <dataset>.npz (default: data/<dataset>)")
-    ap.add_argument("--adjacency", default=None, help="the released adjacency pickle")
-    ap.add_argument("--input-length", type=int, default=12)
-    ap.add_argument("--output-dim", type=int, default=12)
-    ap.add_argument("--config", default=None, help="a config file to read the lengths from")
-    a = ap.parse_args(argv)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dataset", default="PEMS08")
+    parser.add_argument("--data", default=None, help="folder holding <dataset>.npz (default: data/<dataset>)")
+    parser.add_argument("--adjacency", default=None, help="the released adjacency pickle")
+    parser.add_argument("--input-length", type=int, default=12)
+    parser.add_argument("--output-dim", type=int, default=12)
+    parser.add_argument("--config", default=None, help="a config file to read the lengths from")
+    args = parser.parse_args(argv)
 
-    if a.config:
-        cfg = json.load(open(a.config))
-        a.input_length, a.output_dim = cfg["input_length"], cfg["output_dim"]
-        a.data = a.data or cfg["data"]
-        a.adjacency = a.adjacency or cfg["adjacency matrix"]
+    if args.config:
+        config = json.load(open(args.config))
+        args.input_length, args.output_dim = config["input_length"], config["output_dim"]
+        args.data = args.data or config["data"]
+        args.adjacency = args.adjacency or config["adjacency matrix"]
 
-    folder = a.data or os.path.join("data", a.dataset)
-    raw_path = os.path.join(folder, f"{a.dataset}.npz")
-    adj_path = a.adjacency or os.path.join("data", "graph", f"adj_O{a.dataset[-2:].lstrip('0')}.pkl")
-    raw = np.load(raw_path)["data"][:, :, 0].astype(np.float64)
-    with open(adj_path, "rb") as f:
-        adjacency = np.asarray(pickle.load(f)[2], dtype=np.float32)
-    T = len(raw)
+    folder = args.data or os.path.join("data", args.dataset)
+    array_path = os.path.join(folder, f"{args.dataset}.npz")
+    adjacency_path = args.adjacency or os.path.join("data", "graph", f"adj_O{args.dataset[-2:].lstrip('0')}.pkl")
+    raw_array = np.load(array_path)["data"][:, :, 0].astype(np.float64)
+    with open(adjacency_path, "rb") as file_handle:
+        adjacency = np.asarray(pickle.load(file_handle)[2], dtype=np.float32)
+    step_count = len(raw_array)
 
-    for name, lo, hi in SPLITS:
-        x, y, index = windows(raw, int(T * lo), int(T * hi), a.input_length, a.output_dim)
-        np.savez_compressed(os.path.join(folder, f"{name}.npz"), x=x, y=y, index=index)
-        print(f"{name}: {len(index):,} windows, x {x.shape}, y {y.shape}, "
-              f"first target step {int(index[0]) if len(index) else None}")
+    for split_name, low_fraction, high_fraction in SPLITS:
+        inputs, targets, target_steps = build_windows(raw_array, int(step_count * low_fraction), int(step_count * high_fraction), args.input_length, args.output_dim)
+        np.savez_compressed(os.path.join(folder, f"{split_name}.npz"), x=inputs, y=targets, index=target_steps)
+        print(f"{split_name}: {len(target_steps):,} windows, x {inputs.shape}, y {targets.shape}, "
+              f"first target step {int(target_steps[0]) if len(target_steps) else None}")
 
     scaler = {"mean": float(np.load(os.path.join(folder, "train.npz"))["x"].mean()),
               "std": float(np.load(os.path.join(folder, "train.npz"))["x"].std())}
-    print(f"train scaler: mean {scaler['mean']:.6f} std {scaler['std']:.6f} | nodes {raw.shape[1]} | steps {T}")
+    print(f"train scaler: mean {scaler['mean']:.6f} std {scaler['std']:.6f} | nodes {raw_array.shape[1]} | steps {step_count}")
     json.dump(scaler, open(os.path.join(folder, "scaler.json"), "w"), indent=1)
     return 0
 

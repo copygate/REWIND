@@ -17,28 +17,28 @@ ARMS = ("base", "rewind", "rewind_blind", "rewind_sim")
 
 def build_model(config, arm):
     """The backbone, and REWIND over it. One place, so the arm a run trained is the arm a report rebuilds."""
-    base = DSTFGCN(BackboneConfig(n_nodes=config["num_nodes"], seq_x=config["input_length"],
-                                  horizon=config["output_dim"], channels=config["hidden_dimension"],
-                                  layers=config["layers"], n_slots=config["N_t"], in_channels=config["input_dim"],
+    backbone = DSTFGCN(BackboneConfig(node_count=config["num_nodes"], input_length=config["input_length"],
+                                  forecast_horizon=config["output_dim"], feature_width=config["hidden_dimension"],
+                                  layer_count=config["layers"], slot_count=config["N_t"], input_channels=config["input_dim"],
                                   diffusion_orders=config.get("diffusion_orders", 1),
                                   dropout=config.get("drop", 0.2)))
     if arm == "base":
-        return base
+        return backbone
     if arm in ("rewind", "rewind_blind", "rewind_sim"):
         #   rewind        the mechanism: the evidence, and the model's own disagreement with the lagged value
         #   rewind_blind  the capacity-matched control: the same head, the evidence replaced by zeros
         #   rewind_sim    the ablation: the evidence without the disagreement term
-        return REWIND(base, n_slots=config["N_t"], lag=config.get("lag", config["N_t"]),
-                         hidden=config.get("rewind_hidden", 16),
+        return REWIND(backbone, slot_count=config["N_t"], lag_steps=config.get("lag", config["N_t"]),
+                         hidden_width=config.get("rewind_hidden", 16),
                          mode={"rewind": "arm", "rewind_blind": "blind", "rewind_sim": "arm"}[arm],
-                         use_disagreement=(arm != "rewind_sim"),
-                         warmup=config.get("rewind_warmup", 0), ramp=config.get("rewind_ramp", 0),
-                         l2=config.get("rewind_l2", 0.05),
-                         decision_weight=config.get("rewind_decision_weight", 1.0))
+                         uses_disagreement=(arm != "rewind_sim"),
+                         warmup_epochs=config.get("rewind_warmup", 0), ramp_epochs=config.get("rewind_ramp", 0),
+                         ridge_weight=config.get("rewind_l2", 0.05),
+                         decision_loss_weight=config.get("rewind_decision_weight", 1.0))
     raise SystemExit(f"unknown arm {arm}; choose from {', '.join(ARMS)}")
 
 
-class trainer:
+class Trainer:
     """A model, its optimiser and its schedule, with the two steps the loop calls."""
 
     def __init__(self, config, adjacency, device="cpu", arm="rewind", model=None):
@@ -50,7 +50,7 @@ class trainer:
         self.scheduler = optim.lr_scheduler.MultiStepLR(self.optimizer,
                                                         milestones=config.get("lr_decay_milestones", []),
                                                         gamma=config.get("learning_rate_decay", 1.0))
-        self.clip = float(config.get("grad_clip", 5.0))
+        self.gradient_clip = float(config.get("grad_clip", 5.0))
         self.adjacency = torch.as_tensor(adjacency, dtype=torch.float32, device=self.device)
 
     def train(self, x, y, slot, **extra):
@@ -63,7 +63,7 @@ class trainer:
         if not (torch.isfinite(pred).all() and torch.isfinite(loss)):
             raise FloatingPointError("non-finite prediction or loss")
         loss.backward()
-        norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.clip)
+        norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.gradient_clip)
         if not torch.isfinite(norm):
             raise FloatingPointError("non-finite gradient norm")
         self.optimizer.step()

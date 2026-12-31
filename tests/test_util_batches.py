@@ -6,41 +6,41 @@ shipped a public function that could not run. A test that calls it is cheaper th
 """
 import numpy as np
 import torch
-from conftest import LAG, N, S, T, planted
+from conftest import LAG, N, S, T, planted_array
 
 import util
 
 
-def _origins(n=4):
-    return np.arange(LAG + T, LAG + T + n)
+def window_origins(window_count=4):
+    return np.arange(LAG + T, LAG + T + window_count)
 
 
 def test_the_plain_batch_is_the_week_batch_without_the_extra_arrays():
-    raw = planted()
-    mean, std = float(raw.mean()), float(raw.std())
-    x, y, slot = util.make_batch(raw, mean, std, _origins(), T, T, S)
-    x_week, week, lagged, y_week, slot_week = util.make_batch_week_lagged(raw, mean, std, _origins(), T, T, S, LAG)
-    assert torch.equal(x, x_week) and torch.equal(y, y_week) and torch.equal(slot, slot_week)
-    assert x.shape == (4, T, N) and y.shape == (4, T, N)
-    assert week.shape == x.shape and lagged.shape == y.shape
+    array = planted_array()
+    flow_mean, flow_std = float(array.mean()), float(array.std())
+    inputs, targets, slots = util.make_batch(array, flow_mean, flow_std, window_origins(), T, T, S)
+    week_inputs, week_earlier_window, lagged_values, week_targets, week_slots = util.make_batch_week_lagged(array, flow_mean, flow_std, window_origins(), T, T, S, LAG)
+    assert torch.equal(inputs, week_inputs) and torch.equal(targets, week_targets) and torch.equal(slots, week_slots)
+    assert inputs.shape == (4, T, N) and targets.shape == (4, T, N)
+    assert week_earlier_window.shape == inputs.shape and lagged_values.shape == targets.shape
 
 
 def test_model_batch_gives_a_plain_arm_the_plain_batch():
-    raw = planted()
-    mean, std = float(raw.mean()), float(raw.std())
+    array = planted_array()
+    flow_mean, flow_std = float(array.mean()), float(array.std())
 
     class Plain:
         pass
 
-    x, y, slot, extra = util.model_batch(Plain(), raw, mean, std, _origins(3), T, T, S)
-    assert extra == {}, extra
-    assert x.shape == (3, T, N) and y.shape == (3, T, N) and slot.shape == (3,)
+    inputs, targets, slots, extra_inputs = util.model_batch(Plain(), array, flow_mean, flow_std, window_origins(3), T, T, S)
+    assert extra_inputs == {}, extra_inputs
+    assert inputs.shape == (3, T, N) and targets.shape == (3, T, N) and slots.shape == (3,)
 
     class Week:
         wants_week = True
         wants_lagged = True
 
-    x, y, slot, extra = util.model_batch(Week(), raw, mean, std, _origins(3), T, T, S)
-    assert set(extra) == {"x_week", "lagged"}, extra
-    assert extra["x_week"].shape == x.shape and extra["lagged"].shape == y.shape
-    print(f"[batches] plain {tuple(x.shape)} | week {tuple(extra['x_week'].shape)}")
+    inputs, targets, slots, extra_inputs = util.model_batch(Week(), array, flow_mean, flow_std, window_origins(3), T, T, S)
+    assert set(extra_inputs) == {"x_week", "lagged"}, extra_inputs
+    assert extra_inputs["x_week"].shape == inputs.shape and extra_inputs["lagged"].shape == targets.shape
+    print(f"[batches] plain {tuple(inputs.shape)} | week {tuple(extra_inputs['x_week'].shape)}")

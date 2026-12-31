@@ -61,23 +61,23 @@ class RepeatEvidence(nn.Module):
                 "recent_rate", "copy_propensity", "stuck_frac", "level")
     N_FEATURES = len(FEATURES)
 
-    def __init__(self, n_nodes: int, lag: int = DEFAULT_LAG, recent_window: int = RECENT_WINDOW, tol: float = 0.0):
+    def __init__(self, node_count: int, lag_steps: int = DEFAULT_LAG, recent_window_steps: int = RECENT_WINDOW, match_tolerance: float = 0.0):
         super().__init__()
-        self.n_nodes = int(n_nodes)
-        self.lag = int(lag)
-        self.recent_window = int(recent_window)
-        self.tol = float(tol)
-        self.register_buffer("node_scale", torch.ones(self.n_nodes))
-        self.register_buffer("node_mean", torch.zeros(self.n_nodes))
-        self.register_buffer("copy_propensity", torch.zeros(self.n_nodes))
+        self.node_count = int(node_count)
+        self.lag_steps = int(lag_steps)
+        self.recent_window_steps = int(recent_window_steps)
+        self.match_tolerance = float(match_tolerance)
+        self.register_buffer("node_scale", torch.ones(self.node_count))
+        self.register_buffer("node_mean", torch.zeros(self.node_count))
+        self.register_buffer("copy_propensity", torch.zeros(self.node_count))
         # (steps, N) fraction of the last `recent_window` origins whose window matched exactly, indexed by the
         # origin step itself. Fitted once on the whole array from the past only: row o is built from steps below o.
-        self.register_buffer("recent_rate", torch.zeros(1, self.n_nodes))
-        self.register_buffer("fitted", torch.zeros(1, dtype=torch.bool))
+        self.register_buffer("recent_match_rate", torch.zeros(1, self.node_count))
+        self.register_buffer("buffers_fitted", torch.zeros(1, dtype=torch.bool))
 
     # ---------------------------------------------------------------- fitting, from the train split
     @torch.no_grad()
-    def fit(self, raw, sp, seq_x: int, lag: int | None = None, mean_flow: float = 0.0, std_flow: float = 1.0) -> None:
+    def fit(self, raw, splits, input_length: int, lag_steps: int | None = None, flow_mean: float = 0.0, flow_std: float = 1.0) -> None:
         """Fit every buffer from the training split, before the first gradient step. Never reads a target.
 
         `node_scale` and `node_mean` are stored in the same units the model's input is in, i.e. divided by the global
@@ -85,49 +85,49 @@ class RepeatEvidence(nn.Module):
         has to be divided by the sensor's spread in those same units; dividing a standardised deviation by a raw
         spread would shrink it by the global standard deviation, and a gate reading it would see almost nothing.
         """
-        lag = self.lag if lag is None else int(lag)
-        std_flow = float(std_flow) if float(std_flow) != 0.0 else 1.0
+        lag_steps = self.lag_steps if lag_steps is None else int(lag_steps)
+        flow_std = float(flow_std) if float(flow_std) != 0.0 else 1.0
         raw = np.asarray(raw, dtype=np.float64)
         T, N = raw.shape
-        if N != self.n_nodes:
-            raise ValueError(f"the raw array has {N} sensors; this module was built for {self.n_nodes}")
-        steps = np.asarray(sp["train"]["step"]) + int(seq_x)
-        if steps.min() < 0 or steps.max() >= T:
+        if N != self.node_count:
+            raise ValueError(f"the raw array has {N} sensors; this module was built for {self.node_count}")
+        origin_steps = np.asarray(splits["train"]["step"]) + int(input_length)
+        if origin_steps.min() < 0 or origin_steps.max() >= T:
             raise IndexError("training steps fall outside the array")
-        train = raw[np.unique(steps)]
-        self.node_scale.copy_(torch.tensor(np.clip(train.std(axis=0) / std_flow, 1e-3, None), dtype=torch.float32))
-        self.node_mean.copy_(torch.tensor((train.mean(axis=0) - float(mean_flow)) / std_flow, dtype=torch.float32))
+        training_rows = raw[np.unique(origin_steps)]
+        self.node_scale.copy_(torch.tensor(np.clip(training_rows.std(axis=0) / flow_std, 1e-3, None), dtype=torch.float32))
+        self.node_mean.copy_(torch.tensor((training_rows.mean(axis=0) - float(flow_mean)) / flow_std, dtype=torch.float32))
 
         # match[a, n]: the window starting at step a equals the window starting at a - lag. Row a is a property of
         # steps below a + seq_x, i.e. of the past relative to the origin a + seq_x, so indexing it by the origin is
         # causal. The released arrays are integer counts, so equality is exact and a tolerance is only needed for
         # float round-off after standardisation, which the tests cover with a non-zero tol.
-        win = np.lib.stride_tricks.sliding_window_view(raw, int(seq_x), axis=0)      # (T - seq_x + 1, N, seq_x)
-        if len(win) <= lag:
-            raise ValueError(f"the array is too short for a lag of {lag}: {T} steps, {len(win)} windows")
+        windows = np.lib.stride_tricks.sliding_window_view(raw, int(input_length), axis=0)      # (T - seq_x + 1, N, seq_x)
+        if len(windows) <= lag_steps:
+            raise ValueError(f"the array is too short for a lag of {lag_steps}: {T} steps, {len(windows)} windows")
         # match[a, n]: the window starting at a equals the window starting at a - lag. Row a is filled for a >= lag
         # and False before it, so the array is indexed by the window start itself, which is what the origin maps to.
-        match = np.zeros((len(win), N), dtype=bool)
-        match[lag:] = (win[lag:] == win[:-lag]).all(axis=2)
-        cum = np.concatenate([np.zeros((1, N)), np.cumsum(match, axis=0)], axis=0)   # (M + 1, N)
+        matches = np.zeros((len(windows), N), dtype=bool)
+        matches[lag_steps:] = (windows[lag_steps:] == windows[:-lag_steps]).all(axis=2)
+        cumulative_matches = np.concatenate([np.zeros((1, N)), np.cumsum(matches, axis=0)], axis=0)   # (M + 1, N)
         # recent rate at origin o = a + seq_x: matches among the `recent_window` origins up to and including o
-        rate = np.zeros((T, N), dtype=np.float32)
-        for o in range(T):
-            a = o - int(seq_x)
-            if a < 0:
+        recent_match_table = np.zeros((T, N), dtype=np.float32)
+        for origin in range(T):
+            window_start = origin - int(input_length)
+            if window_start < 0:
                 continue
-            hi = min(a + 1, len(match))
-            lo = max(0, hi - self.recent_window)
-            if hi <= 0:
+            upper_index = min(window_start + 1, len(matches))
+            lower_index = max(0, upper_index - self.recent_window_steps)
+            if upper_index <= 0:
                 continue
-            rate[o] = (cum[hi] - cum[lo]) / float(hi - lo)
-        self.recent_rate = torch.tensor(rate, dtype=torch.float32)
+            recent_match_table[origin] = (cumulative_matches[upper_index] - cumulative_matches[lower_index]) / float(upper_index - lower_index)
+        self.recent_match_rate = torch.tensor(recent_match_table, dtype=torch.float32)
 
-        origin_a = steps - int(seq_x)
-        valid = origin_a >= 0
-        if valid.any():
-            self.copy_propensity.copy_(torch.tensor(match[origin_a[valid]].mean(axis=0), dtype=torch.float32))
-        self.fitted[0] = True
+        window_starts = origin_steps - int(input_length)
+        has_start = window_starts >= 0
+        if has_start.any():
+            self.copy_propensity.copy_(torch.tensor(matches[window_starts[has_start]].mean(axis=0), dtype=torch.float32))
+        self.buffers_fitted[0] = True
 
     # ---------------------------------------------------------------- the features
     def forward(self, x: torch.Tensor, x_week: torch.Tensor, origins: torch.Tensor | None = None) -> torch.Tensor:
@@ -135,41 +135,41 @@ class RepeatEvidence(nn.Module):
 
         Returns (B, N, F). Every feature is a function of the two windows and of buffers fitted on the train split.
         """
-        if not bool(self.fitted[0]):
+        if not bool(self.buffers_fitted[0]):
             raise RuntimeError("the repeat evidence is not fitted: call fit() on the train split first")
         if x.dim() != 3 or x_week.shape != x.shape:
             raise ValueError(f"expected two (B, T, N) windows; got {tuple(x.shape)} and {tuple(x_week.shape)}")
         B, T, N = x.shape
-        scale = self.node_scale.to(dtype=x.dtype, device=x.device)
-        dev = (x - x_week).abs()
-        eq = (dev <= self.tol).to(x.dtype)
-        match_frac = eq.mean(dim=1)                                   # (B, N)
-        exact = (match_frac >= 1.0).to(x.dtype)
-        n_match = eq.sum(dim=1)
-        mean_dev = dev.mean(dim=1) / scale
-        max_dev = dev.amax(dim=1) / scale
-        lag_std = x_week.std(dim=1, unbiased=False) / scale
-        stuck = self._stuck_share(x)
-        level = (x[:, -1, :] - self.node_mean.to(dtype=x.dtype, device=x.device)) / scale
-        prop = self.copy_propensity.to(dtype=x.dtype, device=x.device)[None, :].expand(B, N)
-        rate = self._recent(origins, B, N, x.dtype, x.device)
-        return torch.stack([exact, match_frac, n_match, mean_dev, max_dev, lag_std, rate, prop, stuck, level],
+        node_scale_values = self.node_scale.to(dtype=x.dtype, device=x.device)
+        absolute_deviation = (x - x_week).abs()
+        step_matches = (absolute_deviation <= self.match_tolerance).to(x.dtype)
+        match_fraction = step_matches.mean(dim=1)                                   # (B, N)
+        exact_match = (match_fraction >= 1.0).to(x.dtype)
+        matching_step_count = step_matches.sum(dim=1)
+        mean_deviation = absolute_deviation.mean(dim=1) / node_scale_values
+        max_deviation = absolute_deviation.amax(dim=1) / node_scale_values
+        lagged_dispersion = x_week.std(dim=1, unbiased=False) / node_scale_values
+        stuck_fraction = self._stuck_fraction(x)
+        level = (x[:, -1, :] - self.node_mean.to(dtype=x.dtype, device=x.device)) / node_scale_values
+        copy_propensity_values = self.copy_propensity.to(dtype=x.dtype, device=x.device)[None, :].expand(B, N)
+        recent_match_rates = self._recent_match_rates(origins, B, N, x.dtype, x.device)
+        return torch.stack([exact_match, match_fraction, matching_step_count, mean_deviation, max_deviation, lagged_dispersion, recent_match_rates, copy_propensity_values, stuck_fraction, level],
                            dim=-1)                                    # (B, N, 10)
 
-    def _stuck_share(self, x: torch.Tensor) -> torch.Tensor:
+    def _stuck_fraction(self, x: torch.Tensor) -> torch.Tensor:
         """(B, N): fraction of consecutive pairs inside the window that are identical."""
         if x.shape[1] < 2:
             return torch.zeros(x.shape[0], x.shape[2], dtype=x.dtype, device=x.device)
-        same = ((x[:, 1:] - x[:, :-1]).abs() <= self.tol).to(x.dtype)
-        return same.mean(dim=1)
+        identical_pairs = ((x[:, 1:] - x[:, :-1]).abs() <= self.match_tolerance).to(x.dtype)
+        return identical_pairs.mean(dim=1)
 
-    def _recent(self, origins, B, N, dtype, device):
+    def _recent_match_rates(self, origins, B, N, dtype, device):
         """(B, N): the fitted recent match rate at each origin, zeros when no origin is supplied."""
         if origins is None:
             return torch.zeros(B, N, dtype=dtype, device=device)
-        table = self.recent_rate.to(dtype=dtype, device=device)
-        idx = origins.to(device=device, dtype=torch.long).clamp(0, table.shape[0] - 1)
-        return table[idx]
+        recent_match_table = self.recent_match_rate.to(dtype=dtype, device=device)
+        origin_indices = origins.to(device=device, dtype=torch.long).clamp(0, recent_match_table.shape[0] - 1)
+        return recent_match_table[origin_indices]
 
 
 class GateHead(nn.Module):
@@ -185,31 +185,31 @@ class GateHead(nn.Module):
     cannot express.
     """
 
-    def __init__(self, n_features: int = RepeatEvidence.N_FEATURES, hidden: int = 16, horizon: int = 12,
-                 use_disagreement: bool = True):
+    def __init__(self, feature_count: int = RepeatEvidence.N_FEATURES, hidden_width: int = 16, forecast_horizon: int = 12,
+                 uses_disagreement: bool = True):
         super().__init__()
-        self.horizon = int(horizon)
-        self.use_disagreement = bool(use_disagreement)
-        self.enc = nn.Linear(int(n_features), int(hidden))
-        self.out = nn.Parameter(torch.zeros(self.horizon, int(hidden)))
-        self.bias = nn.Parameter(torch.zeros(self.horizon))
-        self.diss = nn.Parameter(torch.zeros(self.horizon)) if self.use_disagreement else None
+        self.forecast_horizon = int(forecast_horizon)
+        self.use_disagreement = bool(uses_disagreement)
+        self.encoder = nn.Linear(int(feature_count), int(hidden_width))
+        self.readout_weights = nn.Parameter(torch.zeros(self.forecast_horizon, int(hidden_width)))
+        self.readout_bias = nn.Parameter(torch.zeros(self.forecast_horizon))
+        self.disagreement_coefficients = nn.Parameter(torch.zeros(self.forecast_horizon)) if self.use_disagreement else None
 
-    def forward(self, f: torch.Tensor, disagree: torch.Tensor) -> torch.Tensor:
+    def forward(self, features: torch.Tensor, disagreement: torch.Tensor) -> torch.Tensor:
         """f: (B, N, F); disagree: (B, H, N) -> blend weight (B, H, N)."""
-        return self.weight(f, disagree)
+        return self.blend_weight(features, disagreement)
 
-    def logit(self, f: torch.Tensor, disagree: torch.Tensor) -> torch.Tensor:
+    def logit(self, features: torch.Tensor, disagreement: torch.Tensor) -> torch.Tensor:
         """(B, N, F), (B, H, N) -> (B, H, N) the gate's logit, before the squash."""
-        e = torch.tanh(self.enc(f))                                   # (B, N, hidden)
-        z = torch.einsum("bnh,fh->bnf", e, self.out).permute(0, 2, 1)  # (B, H, N)
-        if self.diss is not None:
-            z = z + self.diss.view(1, self.horizon, 1) * disagree
-        return z + self.bias.view(1, self.horizon, 1)
+        encoded = torch.tanh(self.encoder(features))                                   # (B, N, hidden)
+        gate_logit = torch.einsum("bnh,fh->bnf", encoded, self.readout_weights).permute(0, 2, 1)  # (B, H, N)
+        if self.disagreement_coefficients is not None:
+            gate_logit = gate_logit + self.disagreement_coefficients.view(1, self.forecast_horizon, 1) * disagreement
+        return gate_logit + self.readout_bias.view(1, self.forecast_horizon, 1)
 
-    def weight(self, f: torch.Tensor, disagree: torch.Tensor) -> torch.Tensor:
+    def blend_weight(self, features: torch.Tensor, disagreement: torch.Tensor) -> torch.Tensor:
         """(B, N, F), (B, H, N) -> (B, H, N) blend weight in (-1, 1), exactly 0 at initialisation."""
-        return torch.tanh(self.logit(f, disagree))
+        return torch.tanh(self.logit(features, disagreement))
 
     def parameter_count(self) -> int:
         return sum(p.numel() for p in self.parameters())
@@ -236,47 +236,47 @@ class REWIND(nn.Module):
     wants_lagged = True
     wants_origins = True
 
-    def __init__(self, base, n_slots: int = 2016, lag: int = DEFAULT_LAG, hidden: int = 16, mode: str = "arm",
-                 use_disagreement: bool = True, warmup: int = 0, ramp: int = 0, tol: float = 0.0,
-                 l2: float = 0.05, decision_weight: float = 1.0):
+    def __init__(self, backbone, slot_count: int = 2016, lag_steps: int = DEFAULT_LAG, hidden_width: int = 16, mode: str = "arm",
+                 uses_disagreement: bool = True, warmup_epochs: int = 0, ramp_epochs: int = 0, match_tolerance: float = 0.0,
+                 ridge_weight: float = 0.05, decision_loss_weight: float = 1.0):
         super().__init__()
         if mode not in self.MODES:
             raise ValueError(f"mode must be one of {self.MODES}; got {mode!r}")
-        self.backbone = base
+        self.backbone = backbone
         self.mode = mode
-        self.lag = int(lag)
-        self.n_slots = int(n_slots)
-        cfg = getattr(base, "cfg", None)
-        if cfg is None:
+        self.lag_steps = int(lag_steps)
+        self.n_slots = int(slot_count)
+        config = getattr(backbone, "config", None)
+        if config is None:
             raise ValueError("the backbone must expose its config (DSTFGCN does)")
-        self.horizon, self.n_nodes = int(cfg.horizon), int(cfg.n_nodes)
-        self.evidence = RepeatEvidence(cfg.n_nodes, lag=self.lag, tol=tol)
-        self.head = GateHead(hidden=hidden, horizon=self.horizon, use_disagreement=use_disagreement)
-        self.warmup, self.ramp = int(warmup), int(ramp)
-        self.l2 = float(l2)
-        self.decision_weight = float(decision_weight)
-        self._epoch = 0
-        self.last = {}
+        self.forecast_horizon, self.node_count = int(config.forecast_horizon), int(config.node_count)
+        self.repeat_evidence = RepeatEvidence(config.node_count, lag_steps=self.lag_steps, match_tolerance=match_tolerance)
+        self.gate_head = GateHead(hidden_width=hidden_width, forecast_horizon=self.forecast_horizon, uses_disagreement=uses_disagreement)
+        self.warmup_epochs, self.ramp_epochs = int(warmup_epochs), int(ramp_epochs)
+        self.ridge_weight = float(ridge_weight)
+        self.decision_loss_weight = float(decision_loss_weight)
+        self.current_epoch = 0
+        self.last_diagnostics = {}
 
     # ---------------------------------------------------------------- the schedule
-    def set_epoch(self, epoch: int) -> None:
+    def set_epoch(self, epoch_number: int) -> None:
         """Called by the training loop once per epoch; drives the gate's warmup ramp."""
-        self._epoch = int(epoch)
+        self.current_epoch = int(epoch_number)
 
     def gate_scale(self) -> float:
         """0 while the gate is held shut, then a linear ramp to 1, then 1."""
-        if self.ramp <= 0:
-            return 0.0 if self._epoch < self.warmup else 1.0
-        if self._epoch < self.warmup:
+        if self.ramp_epochs <= 0:
+            return 0.0 if self.current_epoch < self.warmup_epochs else 1.0
+        if self.current_epoch < self.warmup_epochs:
             return 0.0
-        return float(min(1.0, (self._epoch - self.warmup + 1) / float(self.ramp)))
+        return float(min(1.0, (self.current_epoch - self.warmup_epochs + 1) / float(self.ramp_epochs)))
 
     # ---------------------------------------------------------------- fitting
-    def prepare(self, raw, sp, mean_flow, std_flow, seq_x, slots):
+    def prepare(self, raw, splits, flow_mean, flow_std, input_length, slot_count):
         """Fit the evidence buffers on the train split and freeze them, before the first gradient step."""
-        self.evidence.fit(raw, sp, seq_x, lag=self.lag, mean_flow=mean_flow, std_flow=std_flow)
-        for name in ("node_scale", "node_mean", "copy_propensity", "recent_rate"):
-            getattr(self.evidence, name).requires_grad_(False)
+        self.repeat_evidence.fit(raw, splits, input_length, lag_steps=self.lag_steps, flow_mean=flow_mean, flow_std=flow_std)
+        for name in ("node_scale", "node_mean", "copy_propensity", "recent_match_rate"):
+            getattr(self.repeat_evidence, name).requires_grad_(False)
 
     # ---------------------------------------------------------------- forward
     def forward(self, x: torch.Tensor, slot: torch.Tensor, adjacency: torch.Tensor,
@@ -289,26 +289,26 @@ class REWIND(nn.Module):
         """
         if x_week is None or lagged is None:
             raise ValueError("the repeat gate needs the week-earlier window and the lagged target values")
-        y = self.backbone(x, slot=slot, adjacency=adjacency)                     # (B, H, N)
-        f = self.evidence(x, x_week, origins)                                    # (B, N, F)
+        backbone_forecast = self.backbone(x, slot=slot, adjacency=adjacency)                     # (B, H, N)
+        features = self.repeat_evidence(x, x_week, origins)                                    # (B, N, F)
         if self.mode == "blind":
-            f = torch.zeros_like(f)
-        scale = self.evidence.node_scale.to(dtype=x.dtype, device=x.device)[None, None, :]
-        disagree = (y - lagged) / scale                                          # (B, H, N), the model's own gap
-        z = self.head.logit(f, disagree)                                         # (B, H, N)
-        w = torch.tanh(z)
+            features = torch.zeros_like(features)
+        node_scale_values = self.repeat_evidence.node_scale.to(dtype=x.dtype, device=x.device)[None, None, :]
+        disagreement = (backbone_forecast - lagged) / node_scale_values                                          # (B, H, N), the model's own gap
+        gate_logit = self.gate_head.logit(features, disagreement)                                         # (B, H, N)
+        blend_weight = torch.tanh(gate_logit)
         # a missing lagged value is not a value: the gate cannot substitute it, and a zero here means missing
-        missing = (lagged == 0)
-        w = w.masked_fill(missing, 0.0) * self.gate_scale()
-        out = y + w * (lagged - y)                                               # exactly y while the gate is shut
-        self.last = {"weight": w.detach(), "logit": z, "forecast": y, "lagged": lagged, "target_mask": None,
-                     "weight_mean": float(w.detach().mean()), "weight_abs_mean": float(w.detach().abs().mean()),
-                     "fire_rate": float((w.detach() >= 0.5).to(w.dtype).mean()), "gate_scale": self.gate_scale(),
-                     "features": f.detach()}
-        return out
+        missing_lagged = (lagged == 0)
+        blend_weight = blend_weight.masked_fill(missing_lagged, 0.0) * self.gate_scale()
+        blended_forecast = backbone_forecast + blend_weight * (lagged - backbone_forecast)                                               # exactly y while the gate is shut
+        self.last_diagnostics = {"weight": blend_weight.detach(), "logit": gate_logit, "forecast": backbone_forecast, "lagged": lagged, "target_mask": None,
+                     "weight_mean": float(blend_weight.detach().mean()), "weight_abs_mean": float(blend_weight.detach().abs().mean()),
+                     "fire_rate": float((blend_weight.detach() >= 0.5).to(blend_weight.dtype).mean()), "gate_scale": self.gate_scale(),
+                     "features": features.detach()}
+        return blended_forecast
 
     # ---------------------------------------------------------------- loss, diagnostics, counts
-    def loss(self, pred, target):
+    def loss(self, predictions, targets):
         """The loop's Huber on the arm's output, plus the gate's own decision objective, plus a ridge on the gate.
 
         Why the decision objective exists. Training the gate only through the blend makes its gradient vanish exactly
@@ -324,27 +324,27 @@ class REWIND(nn.Module):
         """
         from util import masked_huber
         from torch.nn import functional as F
-        base = masked_huber(pred, target)
-        z, y, v = self.last.get("logit"), self.last.get("forecast"), self.last.get("lagged")
-        if z is None or y is None or v is None:
-            return base
+        backbone_loss = masked_huber(predictions, targets)
+        gate_logit, forecast, lagged_values = self.last_diagnostics.get("logit"), self.last_diagnostics.get("forecast"), self.last_diagnostics.get("lagged")
+        if gate_logit is None or forecast is None or lagged_values is None:
+            return backbone_loss
         with torch.no_grad():
-            m = (target != 0) & (v != 0)
-            better = ((v.detach() - target).abs() < (y.detach() - target).abs()).to(z.dtype)
-        if bool(m.any()):
-            decision = F.binary_cross_entropy_with_logits(z[m], better[m])
+            scored_cells = (targets != 0) & (lagged_values != 0)
+            lagged_is_closer = ((lagged_values.detach() - targets).abs() < (forecast.detach() - targets).abs()).to(gate_logit.dtype)
+        if bool(scored_cells.any()):
+            decision_loss = F.binary_cross_entropy_with_logits(gate_logit[scored_cells], lagged_is_closer[scored_cells])
         else:
-            decision = z.sum() * 0.0
-        return base + self.decision_weight * decision + self.l2 * (self.last["weight"] ** 2).mean()
+            decision_loss = gate_logit.sum() * 0.0
+        return backbone_loss + self.decision_loss_weight * decision_loss + self.ridge_weight * (self.last_diagnostics["weight"] ** 2).mean()
 
     def diagnostics(self):
         """The scalars a run can log. The tensors the objective needs are not diagnostics."""
         keep = ("weight_mean", "weight_abs_mean", "fire_rate", "gate_scale")
-        return {k: self.last[k] for k in keep if k in self.last}
+        return {k: self.last_diagnostics[k] for k in keep if k in self.last_diagnostics}
 
     def parameter_count(self):
         return sum(p.numel() for p in self.parameters())
 
     def mechanism_parameter_count(self):
         """Everything the mechanism adds: the evidence buffers are fitted, so this is the head alone."""
-        return self.head.parameter_count()
+        return self.gate_head.parameter_count()

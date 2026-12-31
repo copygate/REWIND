@@ -22,28 +22,28 @@ class DiffusionGraphConv(nn.Module):
     to the identity would drop the physical graph the block exists for.
     """
 
-    def __init__(self, orders=1, include_identity=False):
+    def __init__(self, diffusion_orders=1, include_identity_term=False):
         super().__init__()
-        self.orders = orders
-        self.include_identity = include_identity
-        self._cache = {}
+        self.diffusion_orders = diffusion_orders
+        self.include_identity_term = include_identity_term
+        self._transition_cache = {}
 
     def _transition(self, adjacency, x):
         """A_hat = A + I, then D0^-1 A_hat. A_hat has a self-loop on every node, so every degree is at least one
         and no clamp is needed. Cached per (device, dtype, identity of the adjacency tensor): the topology does
         not change between layers or batches."""
-        key = (x.device, x.dtype, adjacency.data_ptr(), adjacency.shape)
-        cached = self._cache.get(key)
-        if cached is not None:
-            return cached
-        n = adjacency.shape[-1]
+        cache_key = (x.device, x.dtype, adjacency.data_ptr(), adjacency.shape)
+        cached_transition = self._transition_cache.get(cache_key)
+        if cached_transition is not None:
+            return cached_transition
+        node_count = adjacency.shape[-1]
         # The topology may arrive on any device and in any float dtype; the transition must live where the input
         # lives. A GPU run died on exactly this, so it is handled here rather than left to the caller.
-        a_hat = adjacency.to(device=x.device, dtype=x.dtype).reshape(n, n) + torch.eye(
-            n, device=x.device, dtype=x.dtype)
-        transition = a_hat / a_hat.sum(dim=-1, keepdim=True)
-        self._cache[key] = transition
-        return transition
+        adjacency_with_self_loops = adjacency.to(device=x.device, dtype=x.dtype).reshape(node_count, node_count) + torch.eye(
+            node_count, device=x.device, dtype=x.dtype)
+        normalised_transition = adjacency_with_self_loops / adjacency_with_self_loops.sum(dim=-1, keepdim=True)
+        self._transition_cache[cache_key] = normalised_transition
+        return normalised_transition
 
     def forward(self, x, adjacency, trust=None):
         """x: (B, N, T, d); adjacency: (B, N, N) or (1, N, N); trust: (B, N) in (0, 1] or None.
@@ -61,13 +61,13 @@ class DiffusionGraphConv(nn.Module):
         B, N, T, d = x.shape
         if trust is not None:
             return self._trusted(x, adjacency, trust)
-        transition = self._transition(adjacency, x)                       # D0^-1 A_hat, built once per topology
-        out = x if self.include_identity else None
-        power = x
-        for _ in range(self.orders):
-            power = torch.einsum("bvtd,vw->bwtd", power, transition)      # right multiply: sum_v x[v] P[v, w]
-            out = power if out is None else out + power
-        return out
+        normalised_transition = self._transition(adjacency, x)                       # D0^-1 A_hat, built once per topology
+        diffused_output = x if self.include_identity_term else None
+        current_power = x
+        for _ in range(self.diffusion_orders):
+            current_power = torch.einsum("bvtd,vw->bwtd", current_power, normalised_transition)      # right multiply: sum_v x[v] P[v, w]
+            diffused_output = current_power if diffused_output is None else diffused_output + current_power
+        return diffused_output
 
     def _trusted(self, x, adjacency, trust):
         """A_eff[b] = D^-1 (A (.) t[b] + I) on the source axis, without building a per-sample matrix.
@@ -83,25 +83,25 @@ class DiffusionGraphConv(nn.Module):
         the sum is taken in, so the two paths agree to floating point but not bit for bit; the model-level identity
         test uses trust=None, which is the released path unchanged.
         """
-        if self.orders != 1:
+        if self.diffusion_orders != 1:
             raise NotImplementedError("the trusted transition is implemented for orders=1, the released configuration; "
                                       "a higher order needs the dense per-sample transition")
         B, N, T, d = x.shape
-        a = adjacency.to(device=x.device, dtype=torch.float32).reshape(N, N)
-        t = trust.to(device=x.device, dtype=torch.float32).reshape(B, N)
-        if not torch.isfinite(t).all() or float(t.min()) <= 0.0:
+        topology = adjacency.to(device=x.device, dtype=torch.float32).reshape(N, N)
+        sample_trust = trust.to(device=x.device, dtype=torch.float32).reshape(B, N)
+        if not torch.isfinite(sample_trust).all() or float(sample_trust.min()) <= 0.0:
             raise ValueError("trust must be finite and positive; the features floor it at 0.05 for exactly this reason")
-        row = a.sum(dim=1)                                                 # (N,) the released source row sums
-        s = 1.0 / (t * row[None, :] + 1.0)                                 # (B, N), the A_hat row sums per sample
+        source_row_sums = topology.sum(dim=1)                                                 # (N,) the released source row sums
+        row_scale = 1.0 / (sample_trust * source_row_sums[None, :] + 1.0)                                 # (B, N), the A_hat row sums per sample
         # float32 with autocast off: this is the same product the cached path does, and autocast would recast it to
         # float16, which is where an earlier GPU run produced a non-finite graph.
         with torch.autocast(device_type=x.device.type, enabled=False):
-            scaled = x.float() * (t * s)[:, :, None, None]                 # trust and normalisation on the source axis
-            out = torch.einsum("bvtd,vw->bwtd", scaled, a)
-            out = out + x.float() * s[:, :, None, None]                    # the identity term, A_hat = A + I
-            if self.include_identity:
-                out = out + x.float()
-        return out.to(x.dtype)
+            scaled_input = x.float() * (sample_trust * row_scale)[:, :, None, None]                 # trust and normalisation on the source axis
+            diffused_output = torch.einsum("bvtd,vw->bwtd", scaled_input, topology)
+            diffused_output = diffused_output + x.float() * row_scale[:, :, None, None]                    # the identity term, A_hat = A + I
+            if self.include_identity_term:
+                diffused_output = diffused_output + x.float()
+        return diffused_output.to(x.dtype)
 
 
 class DynamicGraphConv(nn.Module):
@@ -117,15 +117,15 @@ class DynamicGraphConv(nn.Module):
     diffusion features.
     """
 
-    def __init__(self, channels, embed_dim=10, generator_input="diffused"):
+    def __init__(self, feature_width, embedding_width=10, generator_input_source="diffused"):
         super().__init__()
-        if generator_input not in ("diffused", "input"):
-            raise ValueError(f"generator_input must be 'diffused' or 'input', got {generator_input!r}")
-        self.proj = nn.Linear(channels, embed_dim)
-        self.scale = math.sqrt(channels)
-        self.generator_input = generator_input
+        if generator_input_source not in ("diffused", "input"):
+            raise ValueError(f"generator_input must be 'diffused' or 'input', got {generator_input_source!r}")
+        self.embedding_projection = nn.Linear(feature_width, embedding_width)
+        self.similarity_scale = math.sqrt(feature_width)
+        self.generator_input_source = generator_input_source
 
-    def forward(self, x, z_dif, trust=None):
+    def forward(self, x, diffused_features, trust=None):
         """x: (B, N, T, d); z_dif: (B, N, T, d); trust: (B, N) in (0, 1] or None -> (B, N, T, d).
 
         Convention, matching the released implementation and Reviewer 1's reading of Eq. 10: the graph acts on
@@ -142,42 +142,42 @@ class DynamicGraphConv(nn.Module):
         weights used to pool the diffusion features across time are non-negative and sum to one. This is a
         choice, not a claim about anyone else's implementation.
         """
-        return torch.einsum("bvtd,bvw->bwtd", z_dif, self.attention(z_dif, trust=trust, x=x))
+        return torch.einsum("bvtd,bvw->bwtd", diffused_features, self.attention(diffused_features, trust=trust, x=x))
 
-    def attention(self, z_dif, trust=None, x=None):
+    def attention(self, diffused_features, trust=None, x=None):
         """(B, N, N): A[v, w], the weight of source v on target w, normalised over the target axis. Exposed so a test
         can read the graph itself rather than infer it from the output."""
         # Two operators, one line apart, and the flag names which one a run used. The released Graph_Generator is
         # built on the diffused tensor, so U and the pooling both read z_dif; the paper's Eq. 7 and Fig. 2 read U
         # from the block input and pool S from the diffusion. `generator_input="diffused"` is the released operator
         # every number before 28 December used, `"input"` is the paper's own formulation.
-        gen = z_dif if self.generator_input == "diffused" else x
-        if gen is None:
+        generator_source = diffused_features if self.generator_input_source == "diffused" else x
+        if generator_source is None:
             raise ValueError('generator_input="input" needs the block input passed to attention()')
-        u = self.proj(gen).mean(dim=-1)                                   # (B, N, T)
-        u = torch.softmax(u, dim=-1)
-        s = torch.einsum("bntd,bnt->bnd", z_dif, u)                       # (B, N, d)
+        time_weights = self.embedding_projection(generator_source).mean(dim=-1)                                   # (B, N, T)
+        time_weights = torch.softmax(time_weights, dim=-1)
+        node_embeddings = torch.einsum("bntd,bnt->bnd", diffused_features, time_weights)                       # (B, N, d)
         # The similarity product is unbounded: S S^T sums d products of z-scored values over N nodes, and in
         # float16 that sum reaches the type's maximum on the first training epochs, so relu turns the overflow
         # into inf and the softmax over it returns nan. The whole run then reports nan MAE. It is computed in
         # float32 here and cast back, which costs one cast per layer and cannot overflow: the same product in
         # float32 has headroom of about 10^30 over the values this model produces.
-        s32 = s.float()
+        node_embeddings_float32 = node_embeddings.float()
         # The cast alone is not a guard: autocast re-casts float32 matmuls to float16, so the product would overflow
         # inside the very block meant to protect it. Autocast is disabled around the product, and the result is
         # checked, so a non-finite value fails loudly here instead of becoming a nan MAE hours later.
-        with torch.autocast(device_type=z_dif.device.type, enabled=False):
-            logits = torch.relu(s32 @ s32.transpose(1, 2) / self.scale)
+        with torch.autocast(device_type=diffused_features.device.type, enabled=False):
+            similarity_logits = torch.relu(node_embeddings_float32 @ node_embeddings_float32.transpose(1, 2) / self.similarity_scale)
             if trust is not None:
                 # The offset goes on the TARGET axis, the axis the softmax normalises over, so a distrusted node is not
                 # rebuilt from its neighbours' evidence. On the source axis the same offset would cancel exactly inside
                 # the softmax and change nothing.
-                t = trust.to(device=logits.device, dtype=torch.float32).reshape(-1, 1, logits.shape[-1])
+                t = trust.to(device=similarity_logits.device, dtype=torch.float32).reshape(-1, 1, similarity_logits.shape[-1])
                 if not torch.isfinite(t).all() or float(t.min()) <= 0.0:
                     raise ValueError("trust must be finite and positive; the features floor it at 0.05")
-                logits = logits + torch.log(t)
-            a_s = torch.softmax(logits, dim=-1)
-        if not torch.isfinite(a_s).all():
+                similarity_logits = similarity_logits + torch.log(t)
+            graph_attention = torch.softmax(similarity_logits, dim=-1)
+        if not torch.isfinite(graph_attention).all():
             raise FloatingPointError("graph attention is not finite after the float32 product")
-        return a_s.to(z_dif.dtype)
+        return graph_attention.to(diffused_features.dtype)
 

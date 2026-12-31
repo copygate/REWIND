@@ -15,7 +15,7 @@ import os
 
 import numpy as np
 import torch
-from conftest import LAG, N, S, T, planted, show
+from conftest import LAG, N, S, T, planted_array, show
 
 import pre_process_data
 import train as train_module
@@ -23,70 +23,70 @@ import train as train_module
 REPEAT = (0, 1, 2)
 
 
-def _dataset(tmp_path):
+def synthetic_dataset(tmp_path):
     """A raw array, an adjacency, the three split files and a config: exactly what a real run consumes."""
-    raw = planted()
-    folder = tmp_path / "PEMS08"
-    folder.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(folder / "PEMS08.npz", data=raw[:, :, None].astype(np.float32))
-    g = torch.Generator().manual_seed(0)
-    a = (torch.rand(N, N, generator=g) > 0.6).float()
-    a = ((a + a.T) > 0).float(); a.fill_diagonal_(0.0)
-    adj = tmp_path / "adj_O8.pkl"
+    array = planted_array()
+    dataset_folder = tmp_path / "PEMS08"
+    dataset_folder.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(dataset_folder / "PEMS08.npz", data=array[:, :, None].astype(np.float32))
+    generator = torch.Generator().manual_seed(0)
+    adjacency = (torch.rand(N, N, generator=generator) > 0.6).float()
+    adjacency = ((adjacency + adjacency.T) > 0).float(); adjacency.fill_diagonal_(0.0)
+    adjacency_path = tmp_path / "adj_O8.pkl"
     import pickle
-    with open(adj, "wb") as f:
-        pickle.dump([None, None, a.numpy()], f)
-    pre_process_data.main(["--dataset", "PEMS08", "--data", str(folder), "--adjacency", str(adj)])
-    cfg = json.load(open("config/PEMS08.json"))
-    cfg.update(dict(dataset_class="PEMS08", data=str(folder), **{"adjacency matrix": str(adj)},
+    with open(adjacency_path, "wb") as file_handle:
+        pickle.dump([None, None, adjacency.numpy()], file_handle)
+    pre_process_data.main(["--dataset", "PEMS08", "--data", str(dataset_folder), "--adjacency", str(adjacency_path)])
+    config = json.load(open("config/PEMS08.json"))
+    config.update(dict(dataset_class="PEMS08", data=str(dataset_folder), **{"adjacency matrix": str(adjacency_path)},
                     num_nodes=N, layers=1, hidden_dimension=8, batch_size=32, max_epoch=8, N_t=S, lag=LAG,
                     input_length=T, output_dim=T, learning_rate=3e-3, weight_decay=1e-4,
                     lr_decay_milestones=[5, 8], learning_rate_decay=0.5, seed=0, save=str(tmp_path / "save"),
                     rewind_warmup=4, rewind_ramp=2, rewind_l2=0.05, rewind_decision_weight=1.0))
-    path = tmp_path / "config.json"
-    path.write_text(json.dumps(cfg))
-    return str(path), raw
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps(config))
+    return str(config_path), array
 
 
-def _train(cfg_path, arm, **overrides):
+def train_arm(config_path, arm, **overrides):
     if overrides:
-        cfg = json.load(open(cfg_path)); cfg.update(overrides); open(cfg_path, "w").write(json.dumps(cfg))
+        config = json.load(open(config_path)); config.update(overrides); open(config_path, "w").write(json.dumps(config))
     torch.manual_seed(0); np.random.seed(0)
-    train_module.main(["--config_path", cfg_path, "--arm", arm, "--device", "cpu"])
-    save = json.load(open(cfg_path))["save"]
-    runs = sorted(os.path.join(save, d) for d in os.listdir(save) if d.startswith(arm + "-s"))
-    return runs[-1]
+    train_module.main(["--config_path", config_path, "--arm", arm, "--device", "cpu"])
+    save_directory = json.load(open(config_path))["save"]
+    run_directories = sorted(os.path.join(save_directory, d) for d in os.listdir(save_directory) if d.startswith(arm + "-s"))
+    return run_directories[-1]
 
 
-def _weights(run_dir, raw):
-    z = np.load(os.path.join(run_dir, "preds_best.npz"))
-    return z["weight"]
+def saved_gate_weights(run_dir, raw):
+    prediction_file = np.load(os.path.join(run_dir, "preds_best.npz"))
+    return prediction_file["weight"]
 
 
 def test_the_shipped_configuration_separates_repeats_and_does_not_saturate(tmp_path):
-    cfg, raw = _dataset(tmp_path)
-    base = _train(cfg, "base")
-    arm = _train(cfg, "rewind")
-    w = _weights(arm, raw)
-    repeat_w = float(w[:, :, list(REPEAT)].mean())
-    other_w = float(w[:, :, [j for j in range(N) if j not in REPEAT]].mean())
-    m_arm = json.load(open(os.path.join(arm, "metrics.json")))["test_at_best"]["mae"]
-    m_base = json.load(open(os.path.join(base, "metrics.json")))["test_at_best"]["mae"]
-    show("shipped configuration", weight_on_repeating=round(repeat_w, 3), weight_on_ordinary=round(other_w, 3),
-         rewind_test_mae=round(m_arm, 2), base_test_mae=round(m_base, 2))
-    assert repeat_w > other_w + 0.1, "the gate did not learn where the repetition is"
-    assert other_w < 0.9, "the gate saturated on the sensors that do not repeat"
-    assert m_arm < m_base, "REWIND did not beat the backbone it was trained with"
+    config_path, array = synthetic_dataset(tmp_path)
+    base_run = train_arm(config_path, "base")
+    arm_run = train_arm(config_path, "rewind")
+    weights = saved_gate_weights(arm_run, array)
+    weight_on_repeating = float(weights[:, :, list(REPEAT)].mean())
+    weight_on_ordinary = float(weights[:, :, [j for j in range(N) if j not in REPEAT]].mean())
+    arm_mae = json.load(open(os.path.join(arm_run, "metrics.json")))["test_at_best"]["mae"]
+    base_mae = json.load(open(os.path.join(base_run, "metrics.json")))["test_at_best"]["mae"]
+    show("shipped configuration", weight_on_repeating=round(weight_on_repeating, 3), weight_on_ordinary=round(weight_on_ordinary, 3),
+         rewind_test_mae=round(arm_mae, 2), base_test_mae=round(base_mae, 2))
+    assert weight_on_repeating > weight_on_ordinary + 0.1, "the gate did not learn where the repetition is"
+    assert weight_on_ordinary < 0.9, "the gate saturated on the sensors that do not repeat"
+    assert arm_mae < base_mae, "REWIND did not beat the backbone it was trained with"
 
 
 def test_without_the_decision_term_and_warmup_the_gate_is_less_selective(tmp_path):
-    cfg, raw = _dataset(tmp_path)
-    shipped = _train(cfg, "rewind")
-    bare = _train(cfg, "rewind", rewind_warmup=0, rewind_ramp=0, rewind_decision_weight=0.0)
-    other = [j for j in range(N) if j not in REPEAT]
-    w_ship = float(_weights(shipped, raw)[:, :, other].mean())
-    w_bare = float(_weights(bare, raw)[:, :, other].mean())
-    show("ablation", ordinary_weight_shipped=round(w_ship, 3), ordinary_weight_without_decision=round(w_bare, 3),
-         gap=round(w_bare - w_ship, 3))
-    assert w_bare - w_ship > 0.1, ("the ablation no longer reproduces the saturation this design was built to fix; "
+    config_path, array = synthetic_dataset(tmp_path)
+    shipped_run = train_arm(config_path, "rewind")
+    bare_run = train_arm(config_path, "rewind", rewind_warmup=0, rewind_ramp=0, rewind_decision_weight=0.0)
+    ordinary_sensors = [j for j in range(N) if j not in REPEAT]
+    shipped_weight = float(saved_gate_weights(shipped_run, array)[:, :, ordinary_sensors].mean())
+    bare_weight = float(saved_gate_weights(bare_run, array)[:, :, ordinary_sensors].mean())
+    show("ablation", ordinary_weight_shipped=round(shipped_weight, 3), ordinary_weight_without_decision=round(bare_weight, 3),
+         gap=round(bare_weight - shipped_weight, 3))
+    assert bare_weight - shipped_weight > 0.1, ("the ablation no longer reproduces the saturation this design was built to fix; "
                                    "re-measure DESIGN.md section 5 rather than deleting this test")

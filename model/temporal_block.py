@@ -23,16 +23,16 @@ class TemporalConv(nn.Module):
     the temporal graph sits on top of.
     """
 
-    def __init__(self, channels, kernel_size=2):
+    def __init__(self, feature_width, kernel_size=2):
         super().__init__()
         self.pad = kernel_size - 1
-        self.filter = nn.Conv1d(channels, channels, kernel_size)
-        self.gate = nn.Conv1d(channels, channels, kernel_size)
+        self.filter_conv = nn.Conv1d(feature_width, feature_width, kernel_size)
+        self.gate_conv = nn.Conv1d(feature_width, feature_width, kernel_size)
 
     def forward(self, x):
         """x: (B, d, T) -> (B, d, T)."""
         h = nn.functional.pad(x, (self.pad, 0))
-        return torch.tanh(self.filter(h)) * torch.sigmoid(self.gate(h))
+        return torch.tanh(self.filter_conv(h)) * torch.sigmoid(self.gate_conv(h))
 
 
 class TemporalGraph(nn.Module):
@@ -45,7 +45,7 @@ class TemporalGraph(nn.Module):
     source axis i (dim=-2) and the convolution contracts over i.
     """
 
-    def __init__(self, n_nodes, n_steps, n_slots=2016, rank=(10, 10, 4, 4), init_std=1.0):
+    def __init__(self, node_count, step_count, slot_count=2016, tucker_rank=(10, 10, 4, 4), initial_std=1.0):
         """init_std is chosen by measurement, not by habit: the adjacency is the product of four factors, so
         std=0.02 leaves it numerically uniform (entropy ln 12 = 2.485, exactly the uniform value) and the graph
         does nothing at initialisation. At 0.5 the initial adjacency has structure (entropy 2.195, max 0.93);
@@ -55,12 +55,12 @@ class TemporalGraph(nn.Module):
         released implementation initialises these factors at 1.0 and matching the release is the point of this
         backbone; the measurement is kept because a correction should carry its price."""
         super().__init__()
-        H, L, J, K = rank
-        self.core = nn.Parameter(torch.empty(H, L, J, K).normal_(std=init_std))
-        self.w_t = nn.Parameter(torch.empty(n_slots, H).normal_(std=init_std))
-        self.w_n = nn.Parameter(torch.empty(n_nodes, L).normal_(std=init_std))
-        self.w_s = nn.Parameter(torch.empty(n_steps, J).normal_(std=init_std))
-        self.w_e = nn.Parameter(torch.empty(n_steps, K).normal_(std=init_std))
+        H, L, J, K = tucker_rank
+        self.core = nn.Parameter(torch.empty(H, L, J, K).normal_(std=initial_std))
+        self.w_t = nn.Parameter(torch.empty(slot_count, H).normal_(std=initial_std))
+        self.w_n = nn.Parameter(torch.empty(node_count, L).normal_(std=initial_std))
+        self.w_s = nn.Parameter(torch.empty(step_count, J).normal_(std=initial_std))
+        self.w_e = nn.Parameter(torch.empty(step_count, K).normal_(std=initial_std))
 
     def forward(self, slot):
         """slot: LongTensor (B,) -> adjacency (B, N, T, T).
@@ -75,8 +75,8 @@ class TemporalGraph(nn.Module):
 
     def logits(self, slot):
         """The pre-softmax scores, (B, N, T, T). Exposed so a variant can add to them before the softmax."""
-        wt = self.w_t[slot]
-        return torch.einsum("hljk,bh,nl,tj,sk->bnts", self.core, wt, self.w_n, self.w_s, self.w_e)
+        time_factors = self.w_t[slot]
+        return torch.einsum("hljk,bh,nl,tj,sk->bnts", self.core, time_factors, self.w_n, self.w_s, self.w_e)
 
 
 class TemporalGraphConv(nn.Module):

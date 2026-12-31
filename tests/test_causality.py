@@ -1,7 +1,7 @@
 """Nothing at or after the forecast origin may change a feature, a weight or a forecast."""
 import numpy as np
 import torch
-from conftest import LAG, N, S, T, planted, show, topology
+from conftest import LAG, N, S, T, planted_array, show, topology
 
 from util import make_batch_week_lagged
 from model.REWIND import REWIND
@@ -9,29 +9,29 @@ from model.DSTFGCN import DSTFGCN, BackboneConfig
 
 
 def test_the_future_is_not_read():
-    raw = planted()
+    raw = planted_array()
     from util import chronological_splits
-    sp = chronological_splits(len(raw), seq_x=T, horizon=T)
-    tr = np.unique(np.asarray(sp["train"]["step"]) + T)
-    mean, std = float(raw[tr].mean()), float(raw[tr].std())
-    base = DSTFGCN(BackboneConfig(n_nodes=N, seq_x=T, horizon=T, channels=8, layers=1, n_slots=S,
-                                  in_channels=1, diffusion_orders=1))
-    arm = REWIND(base, n_slots=S, lag=LAG)
-    arm.prepare(raw, sp, mean, std, T, S)
+    splits = chronological_splits(len(raw), input_length=T, forecast_horizon=T)
+    training_steps = np.unique(np.asarray(splits["train"]["step"]) + T)
+    flow_mean, flow_std = float(raw[training_steps].mean()), float(raw[training_steps].std())
+    backbone = DSTFGCN(BackboneConfig(node_count=N, input_length=T, forecast_horizon=T, feature_width=8, layer_count=1, slot_count=S,
+                                  input_channels=1, diffusion_orders=1))
+    arm = REWIND(backbone, slot_count=S, lag_steps=LAG)
+    arm.prepare(raw, splits, flow_mean, flow_std, T, S)
     arm.eval()
-    rng = np.random.default_rng(7)
-    ok = True
-    for s in (np.asarray(sp["val"]["step"])[:3] + T):
-        spoiled = raw.copy()
-        spoiled[int(s):] = rng.random((len(spoiled) - int(s), spoiled.shape[1])) * 1e6
-        outs = []
-        for arr in (raw, spoiled):
-            x, xw, lagged, y, slot = make_batch_week_lagged(arr, mean, std, [s], T, T, S, LAG)
+    generator = np.random.default_rng(7)
+    all_unchanged = True
+    for origin in (np.asarray(splits["val"]["step"])[:3] + T):
+        spoiled_array = raw.copy()
+        spoiled_array[int(origin):] = generator.random((len(spoiled_array) - int(origin), spoiled_array.shape[1])) * 1e6
+        outputs = []
+        for array in (raw, spoiled_array):
+            inputs, week_earlier_window, lagged_values, targets, slots = make_batch_week_lagged(array, flow_mean, flow_std, [origin], T, T, S, LAG)
             with torch.no_grad():
-                f = arm.evidence(x, xw, torch.as_tensor([s]))
-                p = arm(x, slot=slot, adjacency=topology(), x_week=xw, lagged=lagged, origins=torch.as_tensor([s]))
-            outs.append((f, p))
-        same = bool(torch.equal(outs[0][0], outs[1][0])) and bool(torch.equal(outs[0][1], outs[1][1]))
-        ok &= same
-        show("future destroyed", origin=int(s), unchanged=same)
-    assert ok, "a feature or a forecast read the future"
+                features = arm.repeat_evidence(inputs, week_earlier_window, torch.as_tensor([origin]))
+                forecast = arm(inputs, slot=slots, adjacency=topology(), x_week=week_earlier_window, lagged=lagged_values, origins=torch.as_tensor([origin]))
+            outputs.append((features, forecast))
+        unchanged = bool(torch.equal(outputs[0][0], outputs[1][0])) and bool(torch.equal(outputs[0][1], outputs[1][1]))
+        all_unchanged &= unchanged
+        show("future destroyed", origin=int(origin), unchanged=unchanged)
+    assert all_unchanged, "a feature or a forecast read the future"

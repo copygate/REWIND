@@ -8,33 +8,33 @@ import torch
 
 
 def show(name, **values):
-    parts = ", ".join(f"{k}={v}" for k, v in values.items())
-    print(f"[{name}] {parts}")
+    rendered = ", ".join(f"{k}={v}" for k, v in values.items())
+    print(f"[{name}] {rendered}")
 
 
 N, T, H, S, LAG = 6, 12, 12, 288, 288
 
 
-def planted(steps=1400, n=N, repeat=(0, 1, 2), seed=0):
+def planted_array(step_count=1400, sensor_count=N, repeating_sensors=(0, 1, 2), seed=0):
     """Half the sensors repeat one lag earlier exactly, half carry a cycle that does not repeat at the lag.
 
     The cycle's period does not divide the lag, so the week-earlier value is the wrong answer for those sensors and
     substituting it must cost accuracy. That is what makes the test able to tell a learned decision from a switch.
     """
-    rng = np.random.default_rng(seed)
-    t = np.arange(steps)[:, None]
-    cycle = 180.0 + 90.0 * np.sin(2 * np.pi * t / 100.0) + 0.02 * t
-    raw = cycle + rng.normal(0.0, 12.0, size=(steps, n))
-    raw[raw < 1.0] = 0.0
-    for j in repeat:
-        for step in range(LAG, steps):
-            raw[step, j] = raw[step - LAG, j]
-    return raw.astype(np.float64)
+    generator = np.random.default_rng(seed)
+    step_index = np.arange(step_count)[:, None]
+    seasonal_cycle = 180.0 + 90.0 * np.sin(2 * np.pi * step_index / 100.0) + 0.02 * step_index
+    array = seasonal_cycle + generator.normal(0.0, 12.0, size=(step_count, sensor_count))
+    array[array < 1.0] = 0.0
+    for sensor in repeating_sensors:
+        for step_index in range(LAG, step_count):
+            array[step_index, sensor] = array[step_index - LAG, sensor]
+    return array.astype(np.float64)
 
 
-def topology(n=N, seed=0):
-    g = torch.Generator().manual_seed(seed)
-    a = (torch.rand(n, n, generator=g) > 0.6).float()
-    a = ((a + a.T) > 0).float()
-    a.fill_diagonal_(0.0)
-    return a
+def topology(sensor_count=N, seed=0):
+    generator = torch.Generator().manual_seed(seed)
+    adjacency = (torch.rand(sensor_count, sensor_count, generator=generator) > 0.6).float()
+    adjacency = ((adjacency + adjacency.T) > 0).float()
+    adjacency.fill_diagonal_(0.0)
+    return adjacency

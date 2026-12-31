@@ -6,38 +6,38 @@ weight at initialisation, or if the arm's forward path diverges from the backbon
 """
 import numpy as np
 import torch
-from conftest import LAG, N, S, T, planted, show, topology
+from conftest import LAG, N, S, T, planted_array, show, topology
 
 from model.REWIND import REWIND
 from model.DSTFGCN import DSTFGCN, BackboneConfig
 
 
-def trunk(n=N, channels=8, layers=1, slots=S):
-    return DSTFGCN(BackboneConfig(n_nodes=n, seq_x=T, horizon=T, channels=channels, layers=layers, n_slots=slots,
-                                  in_channels=1, diffusion_orders=1))
+def tiny_backbone(sensor_count=N, feature_width=8, layer_count=1, slot_count=S):
+    return DSTFGCN(BackboneConfig(node_count=sensor_count, input_length=T, forecast_horizon=T, feature_width=feature_width, layer_count=layer_count, slot_count=slot_count,
+                                  input_channels=1, diffusion_orders=1))
 
 
-def prepared(raw):
+def prepared_splits(raw):
     from util import chronological_splits
-    sp = chronological_splits(len(raw), seq_x=T, horizon=T)
-    tr = np.unique(np.asarray(sp["train"]["step"]) + T)
-    return sp, float(raw[tr].mean()), float(raw[tr].std())
+    splits = chronological_splits(len(raw), input_length=T, forecast_horizon=T)
+    training_steps = np.unique(np.asarray(splits["train"]["step"]) + T)
+    return splits, float(raw[training_steps].mean()), float(raw[training_steps].std())
 
 
 def test_the_arm_is_the_backbone_at_epoch_zero():
     torch.manual_seed(0)
-    raw = planted()
-    sp, mean, std = prepared(raw)
-    base = trunk()
-    arm = REWIND(base, n_slots=S, lag=LAG)
-    arm.prepare(raw, sp, mean, std, T, S)
-    arm.eval(); base.eval()
+    raw = planted_array()
+    splits, flow_mean, flow_std = prepared_splits(raw)
+    backbone = tiny_backbone()
+    arm = REWIND(backbone, slot_count=S, lag_steps=LAG)
+    arm.prepare(raw, splits, flow_mean, flow_std, T, S)
+    arm.eval(); backbone.eval()
     from util import make_batch_week_lagged
-    steps = np.asarray(sp["val"]["step"])[:4] + T
-    x, xw, lagged, y, slot = make_batch_week_lagged(raw, mean, std, steps, T, T, S, LAG)
+    origins = np.asarray(splits["val"]["step"])[:4] + T
+    inputs, week_earlier_window, lagged_values, targets, slots = make_batch_week_lagged(raw, flow_mean, flow_std, origins, T, T, S, LAG)
     with torch.no_grad():
-        a = arm(x, slot=slot, adjacency=topology(), x_week=xw, lagged=lagged, origins=torch.as_tensor(steps))
-        b = base(x, slot=slot, adjacency=topology())
-    show("identity at epoch 0", identical=bool(torch.equal(a, b)), max_weight=float(arm.last["weight"].abs().max()))
-    assert torch.equal(a, b), "the arm is not the backbone at initialisation"
-    assert float(arm.last["weight"].abs().max()) == 0.0, "the gate is not exactly shut at initialisation"
+        arm_forecast = arm(inputs, slot=slots, adjacency=topology(), x_week=week_earlier_window, lagged=lagged_values, origins=torch.as_tensor(origins))
+        backbone_forecast = backbone(inputs, slot=slots, adjacency=topology())
+    show("identity at epoch 0", identical=bool(torch.equal(arm_forecast, backbone_forecast)), max_weight=float(arm.last_diagnostics["weight"].abs().max()))
+    assert torch.equal(arm_forecast, backbone_forecast), "the arm is not the backbone at initialisation"
+    assert float(arm.last_diagnostics["weight"].abs().max()) == 0.0, "the gate is not exactly shut at initialisation"
