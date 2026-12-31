@@ -1,0 +1,35 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      # The CPU wheel first: requirements.txt pins torch==2.14.1, and the
+      # default index resolves that to a CUDA build with ~2.5 GB of nvidia
+      # dependencies this suite never touches.
+      - name: Install PyTorch (CPU)
+        run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Install the rest
+        run: pip install -r requirements.txt
+
+      - name: The shipped data is the data the checksums describe
+        run: python data/download.py
+
+      - name: The test suite
+        run: python -m pytest tests -q
+
+      - name: The text of this repository against the authors' release
+        run: python scripts/provenance_check.py --fetch
+        continue-on-error: true
