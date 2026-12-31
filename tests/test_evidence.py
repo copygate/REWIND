@@ -3,8 +3,8 @@ import numpy as np
 import torch
 from conftest import LAG, N, S, T, planted, show
 
-from regformer.data import chronological_splits, make_batch_week_lagged
-from regformer.model import RepeatEvidence
+from util import chronological_splits, make_batch_week_lagged
+from model.ReGFormer import RepeatEvidence
 
 
 def test_exact_and_near_repeats_are_told_apart():

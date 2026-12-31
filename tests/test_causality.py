@@ -3,14 +3,14 @@ import numpy as np
 import torch
 from conftest import LAG, N, S, T, planted, show, topology
 
-from regformer.data import make_batch_week_lagged
-from regformer.model import ReGFormer
-from regformer.vendor.dstfgcn import DSTFGCN, BackboneConfig
+from util import make_batch_week_lagged
+from model.ReGFormer import ReGFormer
+from model.DSTFGCN import DSTFGCN, BackboneConfig
 
 
 def test_the_future_is_not_read():
     raw = planted()
-    from regformer.data import chronological_splits
+    from util import chronological_splits
     sp = chronological_splits(len(raw), seq_x=T, horizon=T)
     tr = np.unique(np.asarray(sp["train"]["step"]) + T)
     mean, std = float(raw[tr].mean()), float(raw[tr].std())

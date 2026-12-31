@@ -1,133 +1,137 @@
-# regformer
+# ReGFormer
 
-A traffic forecaster that learns, cell by cell, when the value one week earlier beats its own prediction.
+ReGFormer: a traffic flow forecaster that learns, cell by cell, when the value one week earlier beats its own
+prediction. It is the published DSTFGCN backbone with a small learned gate at its output, trained jointly, and it
+exists to answer one question: can the week-lag repetition that post-processing rules exploit be the model's own
+decision instead? **No result exists yet.** The paragraph under "What the numbers mean" says what would count as one.
 
-**No result exists yet.** Nothing in this repository has been trained on a real dataset. The one sentence that says
-so is in "The falsifier" below, and it gets deleted the day it stops being true.
+## Environment
 
-## The problem
+* Python 3.10
+* Torch 2.0 or newer (CPU is enough to run the tests)
+* NumPy 1.24 or newer
 
-On the PeMS traffic benchmarks, a large share of test cells repeat their value one week earlier. Exploiting that is
-easy: a two-line rule — if the twelve input steps equal the same twelve steps 2016 back, forecast the value 2016
-back — takes about half a MAE point off a strong model. That rule is post-processing. It runs on a saved prediction
-file, the network never sees the evidence, and it cannot be described as part of the model.
-
-The rule has two properties that are also its ceiling:
-
-* **It is exact, so it is brittle.** Twelve steps must match to the bit. A window that repeats eleven of twelve, or
-  repeats closely but not exactly, is invisible to it.
-* **It cannot judge its own forecast.** Whether substituting is right depends on how good the network's own
-  prediction is at that cell, which the rule never sees.
-
-The rule, its measurements and the paper that evaluates it live in a separate repository. This one contains the
-attempt to make the same structure part of the model, and nothing else.
-
-## The model
-
-The backbone is the published DSTFGCN architecture, vendored unchanged (see "The vendored backbone"). Over it:
-
-```
-w   = tanh(z) * 1[v != 0] * ramp(epoch)          the gate's weight, per (window, horizon, sensor)
-out = y + w * (v - y)                            y is the backbone's forecast, v the value one lag earlier
+```bash
+pip install -r requirements.txt
 ```
 
-`z` is a small head — 392 parameters, 0.04% of the backbone — reading two things:
+## Dataset
 
-* **ten repeat-evidence features** from the input window and the week-earlier window: exact match, match fraction,
-  number of matching steps, mean and maximum deviation in the sensor's own spread, the lagged window's dispersion,
-  how often this sensor repeated over the last day, how often it repeats over the training split, whether it is
-  frozen, and its level;
-* **the model's own disagreement** with the lagged value, `(y - v) / node_scale`, per horizon.
+Step 1: download the released arrays (for example from the DSTFGCN repository's Baidu link, access code `gfwy`), and
+put each dataset's `.npz` under `data/<dataset>/`, with the released graph pickles under `data/graph/`:
 
-The second input is what the rule cannot have: the gate is not asking "does the window repeat" but "does the
-week-earlier value beat what I am about to predict". The first is what lets it act where the rule cannot: eleven of
-twelve is visible to it.
+```
+data/PEMS08/PEMS08.npz          the released array, key `data`, shape (steps, nodes, channels)
+data/graph/adj_O8.pkl           the released adjacency pickle
+```
 
-Three details carry the design, and each is a test:
+Step 2: run `pre_process_data.py` to obtain the three split files the model reads:
 
-* **The readouts initialise at exactly zero**, so at epoch 0 the arm returns the backbone's forecast bit for bit
-  (`tests/test_identity.py`). Every later difference is the mechanism's, not a structural change.
-* **The gate carries its own decision objective** — a binary cross-entropy on "will the week-earlier value be closer
-  than my own forecast at this cell", relabelled every step from the current backbone — on top of the loss on the
-  blended output. Without it the gate saturates at 1 everywhere and starves the backbone; that failure is measured
-  and kept as a test (`tests/test_learning.py`, and section 5 of `docs/DESIGN.md`).
-* **The gate is held shut for the first seven epochs and ramps open over the next six**, so the backbone is not
-  competing with a gate that is open for the wrong reason at epoch 2.
+```bash
+python pre_process_data.py --dataset PEMS08 --config config/PEMS08.json
+```
+
+It writes `data/PEMS08/{train,val,test}.npz` with `x`, `y` and `index`, where `index` is the first target step of each
+window. The splits are chronological and share no target step. `index` is our one addition to the published split
+format: a window that cannot be placed on the series cannot be given a time slot or a week-earlier value.
+
+## Train command
+
+```bash
+python train.py --config_path='config/PEMS08.json' --device='cuda:0' --arm regformer
+```
+
+`--arm` chooses what is trained: `base` (the backbone alone), `regformer` (the model), `regformer_blind` (the
+capacity-matched control: the same head, the evidence replaced by zeros) and `regformer_sim` (the ablation without the
+model's own disagreement term). Each run writes a directory under the config's `save` holding its config, metadata,
+history, both checkpoints, both prediction sets, its metrics and its status, and it checkpoints every epoch, so a lost
+session resumes the same run:
+
+```bash
+python train.py --config_path='config/PEMS08.json' --arm regformer --resume save/<run id>
+```
 
 ## The falsifier
 
-Written before the code. `regformer.report` computes every line of it from a run's saved checkpoint.
+`report.py` scores a finished run against the rule, from its saved predictions:
 
-* **F1, the question.** On the scored test cells where the exact-match rule does **not** fire, the arm's MAE is lower
+```bash
+python report.py --config_path config/PEMS08.json --arm-run save/regformer-s1-... --base-run save/base-s1-... \
+                 --blind-run save/regformer_blind-s1-...
+```
+
+* **F1, the question.** On the scored test cells where the exact-match rule does **not** fire, ReGFormer's MAE is lower
   than the backbone's, and the paired day-block 95% interval on the difference excludes zero.
-* **F2, the guard.** On the cells where the rule **does** fire, the arm is not worse than the rule: the interval's
+* **F2, the guard.** On the cells where the rule **does** fire, ReGFormer is not worse than the rule: the interval's
   upper bound is within +0.05 MAE.
-* **F3, the mechanism.** The arm beats its capacity-matched blind control on the F1 cells, interval excluding zero.
-* **F4, the duplicate guard.** F1 holds on the distinct sensors, not only on the duplicated columns the released
-  arrays contain.
+* **F3, the mechanism.** ReGFormer beats its capacity-matched blind control on the F1 cells, interval excluding zero.
+* **F4, the duplicate guard.** F1 holds on the distinct sensors, not only on the duplicated columns.
+
+The verdict is `ALIVE`, `DEAD`, `FAILS THE GUARD` or `RULE-EQUIVALENT`, by the rules fixed in `docs/DESIGN.md` before
+the model was built.
 
 **Current verdict: not yet run.** No arm in this repository has been trained on real data, so no verdict exists, and
 no MAE appears anywhere in this repository. When a run exists, its verdict replaces this paragraph.
 
-## How to run it
-
-```bash
-pip install -r requirements.txt
-export PYTHONPATH=src
-python3 -m pytest tests -q                     # 10 tests, ~10 s on a CPU, no data, no GPU
-
-# a real run: prepare, both arms on the same budget, the blind control, then the falsifier
-DATASET=PEMS08 RAW=/path/PEMS08.npz ADJ=/path/adj_O8.pkl EPOCHS=60 SEED=0 ./scripts/run_pair.sh
-```
-
-`notebooks/01_first_run.ipynb` is the same chain on Colab. Every run directory holds its config, metadata, history,
-checkpoints, predictions and metrics, and checkpoints every epoch, so a lost session resumes the same run:
-
-```bash
-python3 -m regformer.train --prepared runs/prepared-pems08 --arm gate --run-dir runs --epochs 60 --resume runs/<run id>
-```
-
 ## What the numbers will and will not mean
 
-* The number that counts is **F1's interval**, not an MAE. The arm competes with a rule, not with a leaderboard.
+* The number that counts is **F1's interval**, not an MAE. The model competes with a rule, not with a leaderboard.
 * A run at sixty epochs is a **signal**: both arms are undertrained, so neither MAE may be quoted, including as a
-  comparison. A **result** is the released protocol at three seeds, and `regformer.report` labels its own output
-  `SIGNAL` until then.
+  comparison. A **result** is the released protocol at three seeds, and `report.py` labels its own output `SIGNAL`
+  until then.
 * A gain that disappears under F3 is parameters, not repetition. A gain that disappears under F4 lives on duplicated
   sensors, which is an artefact of the released arrays and not a forecasting result.
-* The published number the measurement repository reports is on the released architecture at its own protocol. This
-  repository does not reproduce it and does not claim to.
+* The published 13.45 is the authors' number on their architecture at their protocol. This repository does not
+  reproduce it and does not claim to.
 
-## The vendored backbone
+## The model
 
-`src/regformer/vendor/dstfgcn/` is our implementation of the published architecture, copied byte for byte from the
-measurement repository, with `PROVENANCE.json` recording the source and the sha256 of every file.
+```
+w   = tanh(z) * 1[v != 0] * ramp(epoch)          the gate's weight, per (window, horizon, sensor)
+out = y + w * (v - y)                            y the backbone's forecast, v the value one lag earlier
+```
 
-**Why a copy rather than a pinned dependency.** The measurement repository is private and is not on any package
-index, so a `git+https://` pin cannot be resolved by anyone who clones this repository, and a dependency that cannot
-be installed is not a dependency. A copy plus a pin is auditable by anyone: `tests/test_vendor.py` fails if a
-vendored file drifts from its recorded hash, and, when the upstream tree is on disk (`REGFORMER_UPSTREAM=/path/to/it`),
-compares the two byte for byte so divergence is caught in either direction. The pin is the hash, not a git ref: the
-archive the copy came from carries no git history, and a commit id would be a claim this repository cannot verify.
+`z` is a small head — 392 parameters, 0.04% of the backbone — reading ten repeat-evidence features from the input window
+and the week-earlier window (exact match, match fraction, number of matching steps, mean and maximum deviation in the
+sensor's own spread, the lagged window's dispersion, the recent match rate over the last day, the per-sensor copy
+propensity, the frozen share, the level) and the model's own disagreement with the lagged value, `(y - v) / node_scale`,
+per horizon.
 
-If the backbone is ever changed on purpose, the change belongs upstream first, then here, with the manifest updated
-in the same commit — and the paper's description of the backbone has to change with it.
+Three details carry the design, and each is a test: the readouts initialise at exactly zero, so at epoch 0 the model is
+the backbone bit for bit (`tests/test_identity.py`); the gate carries its own decision objective, a binary cross-entropy
+on "will the week-earlier value be closer than my own forecast here", relabelled every step from the current backbone,
+because without it the gate saturates and starves the backbone (`tests/test_learning.py`, and section 5 of
+`docs/DESIGN.md`); and the gate is held shut for the first seven epochs and ramps open over the next six.
 
 ## Layout
 
 ```
-src/regformer/gate.py          the evidence, the head, the arm
-src/regformer/train.py         the arm registry and the training CLI
-src/regformer/training.py      the loop: batches, loss, evaluation, checkpoint rule, resume
-src/regformer/data.py          chronological splits and the week-lagged batch
-src/regformer/report.py        the falsifier
-src/regformer/metrics.py       MAE, MAPE, the gate's precision and recall, the paired day-block bootstrap
-src/regformer/vendor/          the pinned backbone
-tests/                        identity, evidence, causality, learning (the saturation guard), report, vendor pin
-docs/DESIGN.md                the alternatives, the falsifier, the failure that shaped it, the run plan
+train.py               the entry point: one arm, one config, one run directory
+engine.py              the trainer: model registry, optimiser, the train and eval steps
+util.py                data, batches, the scaler, the metrics, the paired day-block bootstrap
+pre_process_data.py    the released array and graph -> the three split files
+report.py              the falsifier
+model/DSTFGCN.py       the backbone; spatial_block.py, temporal_block.py, linear_block.py
+model/ReGFormer.py     the model: the evidence, the head, the gate
+config/                one config per dataset
+tests/                 identity, evidence, causality, learning (the saturation guard), report, vendor pin
+docs/DESIGN.md         the alternatives, the falsifier, the failure that shaped it, the run plan
 ```
 
-## Licence
+## Cite
 
-MIT, as the upstream repository. The architecture is cited (Pan et al., *Neural Networks* 201, 2026, 108989); the
-code here is ours.
+If you use the backbone, cite the architecture it implements:
+
+```
+@article{DSTFGCN,
+author = {Tianyi Pan and Xinyuan Zhou and Shiyong Lan and Wenwu Wang and Hongyu Yang and Zheng Li and Zhiang Hou and Yao Ren},
+title = {DSTFGCN: A dynamic spatial-temporal fusion graph convolution network for traffic flow forecasting},
+journal = {Neural Networks},
+volume = {201},
+pages = {108989},
+year = {2026},
+doi = {https://doi.org/10.1016/j.neunet.2026.108989}}
+```
+
+The implementation in `model/` is ours, written from the paper's method section; the architecture is cited, the code is
+not copied.

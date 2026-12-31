@@ -1,8 +1,8 @@
 """The falsifier's arithmetic, on synthetic error arrays where the right answer is known by construction."""
 import numpy as np
 
-from regformer import metrics
-from regformer.report import compare, distinct_columns, rule_masks
+import util as metrics
+from report import compare, distinct_columns, rule_masks
 
 
 def _blocks(n):

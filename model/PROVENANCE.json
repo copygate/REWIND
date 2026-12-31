@@ -1,0 +1,36 @@
+{
+ "what": "the DSTFGCN backbone: our own implementation of the published architecture (Pan et al., Neural Networks 201, 2026, 108989), written from the paper's method section and disambiguated against the released code where the paper is silent. No code from the authors' repository is copied, imported or called.",
+ "status": "TEMPORARY. This directory is scaffolding: the backbone is being replaced by our own implementation from the framework repository, and this pin exists so that nothing drifts before the swap.",
+ "pin": "the sha256 of each class's source as it stood before the layout split. The test re-extracts every class from model/*.py and compares. The pin is the hash, not a git ref: the archive the code came from carries no history, so a commit id would be a claim this repository cannot verify.",
+ "classes": {
+  "TemporalConv": "259293095d100ce8980b0cfa3389bbd5156a259905479cad78146c65d2a60415",
+  "TemporalGraph": "62e3dca9db520ad06c151c6ef294e8f14ff5482e832366f2ea642645d9fbb2c7",
+  "TemporalGraphConv": "6456ba869cf06f21d927f0186c93c44c1acd5a8b6e6ae069a16aaf647ed0ed6c",
+  "DiffusionGraphConv": "0c2595b9defafb8ee4b1518d44f42eeb3a7d00a319add2c1bcfe612c1408f625",
+  "DynamicGraphConv": "ff9b1fc49fdfd2459fcbff89a9849c423e2cffa2b939532e053741b7866a485d",
+  "LinearBlock": "0c2a7ed236423f7c3716602079a95ea387de8cd0056aa00919bf1edaf3df2ea8",
+  "BackboneConfig": "7697db300431d46d9af9287c335d90f3f2d31c75fa4519a6a983a7239681ffcb",
+  "DSTFBlock": "02699a4de556390da11a376c8c1d906fbff19520e15e0ead144b386842778323",
+  "DSTFGCN": "02029fe9b17c0ae9b0dba6649668fa4d3a9e6a68335f2e632f534111bbf6ea66"
+ },
+ "layout": {
+  "model/temporal_block.py": [
+   "TemporalConv",
+   "TemporalGraph",
+   "TemporalGraphConv"
+  ],
+  "model/spatial_block.py": [
+   "DiffusionGraphConv",
+   "DynamicGraphConv"
+  ],
+  "model/linear_block.py": [
+   "LinearBlock"
+  ],
+  "model/DSTFGCN.py": [
+   "BackboneConfig",
+   "DSTFBlock",
+   "DSTFGCN"
+  ]
+ },
+ "license": "MIT"
+}

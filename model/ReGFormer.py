@@ -238,7 +238,7 @@ class ReGFormer(nn.Module):
 
     def __init__(self, base, n_slots: int = 2016, lag: int = DEFAULT_LAG, hidden: int = 16, mode: str = "arm",
                  use_disagreement: bool = True, warmup: int = 0, ramp: int = 0, tol: float = 0.0,
-                 regformer_l2: float = 0.05, decision_weight: float = 1.0):
+                 l2: float = 0.05, decision_weight: float = 1.0):
         super().__init__()
         if mode not in self.MODES:
             raise ValueError(f"mode must be one of {self.MODES}; got {mode!r}")
@@ -253,7 +253,7 @@ class ReGFormer(nn.Module):
         self.evidence = RepeatEvidence(cfg.n_nodes, lag=self.lag, tol=tol)
         self.head = GateHead(hidden=hidden, horizon=self.horizon, use_disagreement=use_disagreement)
         self.warmup, self.ramp = int(warmup), int(ramp)
-        self.regformer_l2 = float(regformer_l2)
+        self.l2 = float(l2)
         self.decision_weight = float(decision_weight)
         self._epoch = 0
         self.last = {}
@@ -322,7 +322,7 @@ class ReGFormer(nn.Module):
 
         The ridge makes opening cost something, so a gate that fires everywhere is only cheap if it is right.
         """
-        from regformer.training import masked_huber
+        from util import masked_huber
         from torch.nn import functional as F
         base = masked_huber(pred, target)
         z, y, v = self.last.get("logit"), self.last.get("forecast"), self.last.get("lagged")
@@ -335,7 +335,7 @@ class ReGFormer(nn.Module):
             decision = F.binary_cross_entropy_with_logits(z[m], better[m])
         else:
             decision = z.sum() * 0.0
-        return base + self.decision_weight * decision + self.regformer_l2 * (self.last["weight"] ** 2).mean()
+        return base + self.decision_weight * decision + self.l2 * (self.last["weight"] ** 2).mean()
 
     def diagnostics(self):
         """The scalars a run can log. The tensors the objective needs are not diagnostics."""

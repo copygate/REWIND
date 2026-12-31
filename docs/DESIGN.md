@@ -24,7 +24,7 @@ Two properties make it a rule rather than a model, and both are also where the h
 
 ## 2. The falsifier, fixed before the build
 
-`python3 -m regformer.report` computes every line of it from a run's saved checkpoint and prints a verdict against it.
+`python report.py` computes every line of it from a run's saved checkpoint and prints a verdict against it.
 
 **F1, the question.** On the scored test cells where the exact-match rule does **not** fire, ReGFormer's MAE is lower
 than the backbone's, and the paired day-block bootstrap 95% interval on the difference excludes zero. (The rule leaves
@@ -157,14 +157,14 @@ be measurably less selective, so this section cannot go stale without a test fai
 ## 6. Where it lives
 
 ```
-src/regformer/model.py      the evidence, the head, ReGFormer
-src/regformer/train.py      the arm registry and the training CLI
-src/regformer/training.py   the loop: batches, loss, evaluation, checkpoint rule, resume
-src/regformer/data.py       chronological splits and the week-lagged batch
-src/regformer/report.py     the falsifier
-src/regformer/metrics.py    MAE, MAPE, gate precision and recall, the paired day-block bootstrap
-src/regformer/vendor/       the pinned backbone, with PROVENANCE.json
-tests/                      identity, evidence, causality, learning (the saturation guard), report, vendor pin
+train.py               the entry point: one arm, one config, one run directory
+engine.py              the trainer and the arm registry
+util.py                data, batches, scaler, metrics, bootstrap
+pre_process_data.py    the released array and graph -> the three split files
+report.py              the falsifier
+model/                 the backbone (DSTFGCN.py, spatial_block.py, temporal_block.py, linear_block.py), PROVENANCE.json
+model/ReGFormer.py     the model
+tests/                 identity, evidence, causality, learning (the saturation guard), report, vendor pin
 ```
 
 Every arm goes through the same loop, the same splits, the same scalers, the same checkpoint rule and the same
@@ -172,7 +172,7 @@ metrics. An arm that declares none of the new batch flags gets exactly the batch
 
 ## 7. What the tests prove, and what they do not
 
-`python3 -m pytest tests -q`: ten tests, about ten seconds, no data, no GPU.
+`python3 -m pytest tests -q`: nine tests, about seven seconds, no data, no GPU.
 
 Proved: the model is the backbone bit for bit at epoch 0; the evidence separates an exact repeat from a near repeat
 from an ordinary window; nothing reads the future; the shipped configuration learns where the repetition is without
@@ -193,7 +193,11 @@ the first epoch is the number to trust.
 ## 9. The run plan
 
 ```bash
-DATASET=PEMS08 RAW=/path/PEMS08.npz ADJ=/path/adj_O8.pkl EPOCHS=60 SEED=0 BLIND=1 ./scripts/run_regformer.sh
+python pre_process_data.py --dataset PEMS08 --config config/PEMS08.json
+python train.py --config_path config/PEMS08.json --arm base       --epochs 60
+python train.py --config_path config/PEMS08.json --arm regformer  --epochs 60
+python train.py --config_path config/PEMS08.json --arm regformer_blind --epochs 60
+python report.py --config_path config/PEMS08.json --arm-run save/regformer-* --base-run save/base-* --blind-run save/regformer_blind-*
 ```
 
 Kill rules, written now:

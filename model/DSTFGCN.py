@@ -20,8 +20,9 @@ from dataclasses import dataclass
 import torch
 from torch import nn
 
-from .layers import (DiffusionGraphConv, DynamicGraphConv, LinearBlock, TemporalConv,
-                     TemporalGraph, TemporalGraphConv)
+from .spatial_block import DiffusionGraphConv, DynamicGraphConv
+from .temporal_block import TemporalConv, TemporalGraph, TemporalGraphConv
+from .linear_block import LinearBlock
 
 
 @dataclass
