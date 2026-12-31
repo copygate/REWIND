@@ -1,7 +1,8 @@
 """Temporal blocks: the causal gated convolution and the temporal graph, Sections 4.2.1-4.2.2.
 
-Taken from our framework repository's backbone at commit 3a1acca307a1c54913212feeb6be75c1758e4f09 and split into this
-repository's layout; the classes are unchanged. See docs/PROVENANCE.md.
+Taken verbatim from the measurement repository's r2 tree, which is the tree the parity run executes, and split into
+this repository's layout; the classes are unchanged apart from the two fidelity corrections recorded in
+docs/PROVENANCE.md.
 """
 import math
 
@@ -45,11 +46,15 @@ class TemporalGraph(nn.Module):
     source axis i (dim=-2) and the convolution contracts over i.
     """
 
-    def __init__(self, n_nodes, n_steps, n_slots=2016, rank=(10, 10, 4, 4), init_std=0.5):
+    def __init__(self, n_nodes, n_steps, n_slots=2016, rank=(10, 10, 4, 4), init_std=1.0):
         """init_std is chosen by measurement, not by habit: the adjacency is the product of four factors, so
         std=0.02 leaves it numerically uniform (entropy ln 12 = 2.485, exactly the uniform value) and the graph
         does nothing at initialisation. At 0.5 the initial adjacency has structure (entropy 2.195, max 0.93);
-        at 1.0 it saturates. `scripts/data/check_temporal_graph.py` reproduces that measurement."""
+        at 1.0 it saturates. `scripts/check_temporal_graph.py` reproduces that measurement.
+
+        Fidelity correction, 31 December 2026: the default is 1.0 here, not the 0.5 this docstring measured. The
+        released implementation initialises these factors at 1.0, and matching the release is the point of this
+        backbone; the measurement above is kept because it says what that choice costs at initialisation."""
         super().__init__()
         H, L, J, K = rank
         self.core = nn.Parameter(torch.empty(H, L, J, K).normal_(std=init_std))
