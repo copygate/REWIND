@@ -2,6 +2,11 @@
 
     python3 src/utils/report.py --config_path config/PEMS08.json --arm-run save/rewind-s1-... --base-run save/base-s1-...
 
+`--arm-run` may be repeated, once per seed. The first directory is the one every comparison is computed on; the rest
+are read for the seed spread, which is printed beside the verdict because a difference smaller than the run-to-run
+spread is not resolvable at that seed count. `RESULT` in the label needs the released protocol at three seeds, and
+the label counts the directories it was given rather than assuming them.
+
 The question, fixed in docs/DESIGN.md before the model was built:
 
   F1  On the scored test cells where the exact-match rule does NOT fire, is REWIND's MAE lower than the backbone's
@@ -30,7 +35,7 @@ from utils import util
 from utils.engine import build_model
 
 RESULT_EPOCHS = 300          # the full protocol
-RESULT_SEEDS = 3
+RESULT_SEEDS = 3             # README and DESIGN.md: a result is the released protocol at three seeds
 MINIMUM_TEST_WINDOWS = 100   # below this a "test split" is a wiring check; PeMS08 ships 3,549
 
 
@@ -83,6 +88,24 @@ def load_run(run_dir, role):
             "cfg": run_config, "arm": arm, "role": role, "directory": os.path.abspath(run_dir),
             "dataset": run_config.get("dataset_class"), "epochs": int(epochs), "seed": run_config.get("seed"),
             "splits": run_metadata.get("splits") or {}}
+
+
+def label_for(arm_runs):
+    """`RESULT` only for the released protocol at RESULT_SEEDS distinct seeds. Anything else says what it is.
+
+    The old label asked one question, "are there 300 epochs", and answered it with one directory, so a single
+    seed was printed as a RESULT while README.md and docs/DESIGN.md both say a result is three seeds. The label is
+    the one sentence a reader takes a number away with, so it counts the seeds it was given.
+    """
+    epochs = min(run["epochs"] for run in arm_runs)
+    if epochs >= RESULT_EPOCHS and len(arm_runs) >= RESULT_SEEDS:
+        return "RESULT - %d epochs, %d seeds" % (epochs, len(arm_runs))
+    reasons = []
+    if epochs < RESULT_EPOCHS:
+        reasons.append("%d of %d epochs" % (epochs, RESULT_EPOCHS))
+    if len(arm_runs) < RESULT_SEEDS:
+        reasons.append("%d of %d seeds" % (len(arm_runs), RESULT_SEEDS))
+    return "SIGNAL - %s: a direction check, not a result" % ", ".join(reasons)
 
 
 def check_comparable(arm_run, base_run, blind_run):
@@ -156,7 +179,9 @@ def compare_on_mask(name, err_a, err_b, mask, blocks, bootstrap_reps=2000, seed=
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--config_path", default="config/PEMS08.json")
-    parser.add_argument("--arm-run", required=True)
+    parser.add_argument("--arm-run", required=True, action="append",
+                        help="a run directory; repeat it once per seed. The first is the one the comparisons use, and "
+                             "a run labelled RESULT needs at least RESULT_SEEDS of them")
     parser.add_argument("--base-run", required=True)
     parser.add_argument("--blind-run", default=None)
     parser.add_argument("--split", default="test")
@@ -165,10 +190,23 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     config = json.load(open(args.config_path))
-    arm_run = load_run(args.arm_run, "arm")
+    arm_runs = [load_run(directory, "arm") for directory in args.arm_run]
+    arm_run = arm_runs[0]
     base_run = load_run(args.base_run, "base")
     blind_run = load_run(args.blind_run, "blind") if args.blind_run else None
     check_comparable(arm_run, base_run, blind_run)
+    for extra_run in arm_runs[1:]:
+        if extra_run["dataset"] != arm_run["dataset"] or extra_run["epochs"] != arm_run["epochs"]:
+            raise SystemExit(f"{extra_run['directory']} trained {extra_run['epochs']} epochs on {extra_run['dataset']} and "
+                             f"{arm_run['directory']} trained {arm_run['epochs']} on {arm_run['dataset']}: a seed is only a "
+                             f"replicate of the same protocol")
+        if np.array_equal(extra_run["pred"], arm_run["pred"]):
+            raise SystemExit(f"{extra_run['directory']} and {arm_run['directory']} hold identical predictions: one is a "
+                             f"copy of the other, and a copied seed is not a second seed")
+    seeds = [run["seed"] for run in arm_runs]
+    if len(set(seeds)) != len(seeds):
+        raise SystemExit(f"the arm runs record the seeds {seeds}: two directories claiming one seed are one seed, "
+                         f"and a spread computed over them is not a spread")
     if config.get("dataset_class") and arm_run["dataset"] and config["dataset_class"] != arm_run["dataset"]:
         raise SystemExit(f"--config_path is for {config['dataset_class']} and the run is {arm_run['dataset']}")
     # a day-block bootstrap over one block resamples the same block every time: lo == hi == change, so every
@@ -212,8 +250,10 @@ def main(argv=None):
         # time, so what it prints is always a signal, whatever the epoch count says.
         # the run's own epoch count and seed, not the config file the caller typed: a two-epoch run reported as
         # "SIGNAL - 300 epochs" is the label lying about the one thing it exists to disclose
-        "label": ("RESULT - %d epochs, seed %s" % (arm_run["epochs"], arm_run["seed"]) if arm_run["epochs"] >= RESULT_EPOCHS
-                  else "SIGNAL - %d epochs, one seed: a direction check, not a result" % arm_run["epochs"]),
+        # a result is the released protocol at three seeds, and this script used to say RESULT for one 300-epoch run
+        # because it only ever saw one directory. A label that promises three seeds while scoring one is the same
+        # class of failure as a smoke run scored as a measurement, so the label now counts what it was given.
+        "label": label_for(arm_runs),
         "cells": {"scored": int(scored_cells.sum()), "rule_fires": int(rule_fires.sum()), "rule_silent": int(rule_silent.sum()),
                   "rule_fire_share": round(float(rule_fires.sum() / max(scored_cells.sum(), 1)), 4)},
         "rule": util.gate_quality(np.repeat(exact_match[:, None, :], forecast_horizon, axis=1), targets == lagged_values, targets),
@@ -282,6 +322,23 @@ def main(argv=None):
     # duplicated sensors is an artefact of the released arrays. A report that could print ALIVE with the control never
     # trained would be the document and the code disagreeing, which is worse than either.
     by_name = {x["name"]: x for x in report_body["comparisons"]}
+    # the seed floor: paired-block-stats asks for the run-to-run spread beside the comparison, because a difference
+    # smaller than the spread between two seeds of the same arm is not resolvable at this seed count, whatever its
+    # interval says. It is reported here and it does not move the verdict: the verdict rules were fixed in
+    # docs/DESIGN.md before the model was built, and a rule changed after seeing the interval is not a rule.
+    if len(arm_runs) > 1:
+        scored = arm_runs[0]["real"] != 0
+        seed_maes = [round(float(np.abs(run["pred"] - run["real"])[scored].mean()), 4) for run in arm_runs]
+        seed_sd = round(float(np.std(seed_maes, ddof=1)), 4)
+        f1_change = by_name["F1 REWIND - base, cells the rule does not fire on"]["change"]
+        report_body["seed_floor"] = {
+            "seeds": seeds, "mae_all_cells": seed_maes, "sd": seed_sd,
+            "f1_change": f1_change,
+            "note": ("F1's change is smaller than the spread between seeds of the arm itself: not resolvable at this "
+                     "seed count" if f1_change is not None and abs(f1_change) < seed_sd else
+                     "F1's change is larger than the spread between seeds of the arm itself"),
+        }
+
     f1_result = by_name["F1 REWIND - base, cells the rule does not fire on"]
     f2_result = by_name["F2 REWIND - rule, cells the rule fires on"]
     f3_result = by_name.get("F3 REWIND - blind control, cells the rule does not fire on")
