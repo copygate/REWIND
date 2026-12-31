@@ -224,18 +224,18 @@ def run_arm(model, raw, sp, mean_flow, std_flow, adj, cfg, device="cpu", log=pri
         sched.step()
         val_mae, _ = evaluate(model, raw, sp, mean_flow, std_flow, adj, "val", cfg["batch"], device,
                               seq_x, horizon, slots)
-        history.append((epoch, float(loss), val_mae))
+        history.append((epoch, float(loss.detach()), val_mae))
         gate = gate_stats(model, raw, sp, mean_flow, std_flow, adj, seq_x, horizon, slots, device)
         if gate:
             log(f"  gate: scale {gate.get('gate_scale', float('nan')):.2f} | mean |w| "
                 f"{gate.get('weight_abs_mean', float('nan')):.4f} | fires on {gate.get('fire_rate', 0.0) * 100:.1f}% "
                 f"of cells")
         if run is not None:
-            run.epoch(epoch, float(loss), val_mae)
+            run.epoch(epoch, float(loss.detach()), val_mae)
         if val_mae < best - 1e-6:
             best, best_epoch = val_mae, epoch
             best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
-        log(f"epoch {epoch}: loss {float(loss):.4f} | val MAE {val_mae:.4f}")
+        log(f"epoch {epoch}: loss {float(loss.detach()):.4f} | val MAE {val_mae:.4f}")
         if ckpt_dir is not None:
             ckpt_dir.mkdir(parents=True, exist_ok=True)
             torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),
