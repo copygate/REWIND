@@ -25,8 +25,10 @@ Measured in the environment this repository was last verified in, and pinned in 
 pip install -r requirements.txt
 ```
 
-No CUDA version is pinned, because none was measured here. The test suite needs no GPU: it runs on one CPU core in
-about twenty seconds. The GPU runs were done on hosted T4 runtimes, whose exact CUDA build is recorded in those runs'
+No CUDA version is pinned, because none was measured here. `torch==2.14.1` resolves to the CUDA build
+(`2.14.1+cu130`) on Linux; on a machine without a GPU install the CPU wheel explicitly,
+`pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cpu`, which is what the numbers below were
+measured on. The test suite needs no GPU: it runs on one CPU core in about a minute. The GPU runs were done on hosted T4 runtimes, whose exact CUDA build is recorded in those runs'
 own logs rather than in this file.
 
 ## Datasets
@@ -78,6 +80,17 @@ config/PEMS04.json`, with its splits built the same way. A wiring check that cos
 ```bash
 python src/main.py --config_path config/PEMS08.json --device cpu --arm rewind --smoke
 ```
+
+A smoke run is a wiring check and says so: it writes `"smoke": true` into its config and metadata, its directory is
+named `<arm>-s<seed>-smoke-<timestamp>`, and it prints what it actually measured — with the gate's warmup disabled the
+arm is the repeat-last-week rule, so the run prints that rule's own score beside the arm's. `src/utils/report.py`
+refuses a smoke run rather than scoring it.
+
+**A full run is not a CPU run.** On one CPU core an epoch of PeMS08 at the shipped `batch_size: 32` needs more memory
+than a 2 GB machine has (it was killed at 2 GB before the first batch of 8), and roughly ten minutes when it does fit;
+`--device cpu` is the smoke path, and `--device cuda:0` is the training path. Preprocessing needs about 4 GB for
+PEMS07 (`~1.6 GB` for PEMS03, under 1 GB for PEMS04 and PEMS08), and a machine that runs out of memory is killed with
+no message, so check `free -g` before building the 883-node splits.
 
 Each run writes a directory under the config's `save`, holding its config, metadata, history, both checkpoints, both
 prediction sets, its metrics and its status, and it checkpoints every epoch, so a lost session resumes the same run:
@@ -131,7 +144,9 @@ root; the configs' paths are relative to it.
 python -m pytest tests -q
 ```
 
-Seventeen tests, about twenty seconds on one CPU core, with no data and no GPU. The suite covers identity at epoch 0
+Nineteen tests, about a minute on one CPU core, with no data and no GPU. Two of them are the chain rather than the
+parts: `tests/test_end_to_end.py` runs the four entry points as a user runs them, from a directory outside the
+repository, and checks every artefact and the verdict at the end. The suite covers identity at epoch 0
 (the arm is the backbone bit for bit while the gate is shut), the evidence, causality (nothing at or after the origin is
 read), the saturation guard and its ablation, the falsifier's arithmetic and its agreement with a run's own metrics,
 the batch builders, the backbone pin, and the oracle screen. Two of them are structural: that the rename changed

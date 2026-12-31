@@ -11,6 +11,7 @@ falsifier computable at all.
 import argparse
 import json
 import os
+import signal
 import time
 
 import numpy as np
@@ -85,6 +86,9 @@ def main(argv=None):
         config["max_epoch"] = 1
         config["batch_size"] = 4
         config["rewind_warmup"] = config["rewind_ramp"] = 0
+        # recorded at the top level of config.json and metadata.json, so a run directory says what it is without a
+        # reader having to infer it from an epoch count or a batch size
+        config["smoke"] = True
     torch.manual_seed(config["seed"]); np.random.seed(config["seed"])
 
     folder = config["data"]
@@ -101,18 +105,40 @@ def main(argv=None):
     if args.resume:
         run_dir = args.resume
     else:
-        run_id = f"{args.arm}-s{config['seed']}-{time.strftime('%Y%m%d-%H%M%S')}"
+        run_id = (f"{args.arm}-s{config['seed']}" + ("-smoke" if args.smoke else "")
+                  + f"-{time.strftime('%Y%m%d-%H%M%S')}")
         run_dir = str(allocate_run_dir(config.get("save", "save"), run_id))
     run_artifacts = RunArtifacts(run_dir, config={k: v for k, v in config.items() if not k.startswith("_")}, seed=config["seed"],
                        splits={k: {"count": int(len(v["index"])), "first": int(v["index"][0]),
                                    "last": int(v["index"][-1])} for k, v in splits.items()},
                        scalars={"mean": scaler.mean, "std": scaler.std},
-                       checkpoint_rule="select on validation MAE, restore the best, also score the final epoch")
+                       data_paths={"array": os.path.join(folder, f"{config['dataset_class']}.npz"),
+                                   **{name: os.path.join(folder, f"{name}.npz") for name in ("train", "val", "test")}},
+                       adjacency=config["_adjacency"],
+                       parameter_counts=None,
+                       checkpoint_rule="select on validation MAE, restore the best, also score the final epoch",
+                       extra_fields={"smoke": bool(args.smoke), "dataset": config["dataset_class"],
+                                     "arm": args.arm})
+    # a killed run must be distinguishable from a running one: without these two handlers a SIGTERM or a Ctrl-C
+    # leaves `status` at "running" for ever, which is what the artefacts docstring used to promise and the code
+    # did not do
+    def _interrupt(signum, _frame):
+        run_artifacts.close("interrupted", signal=int(signum))
+        raise SystemExit(128 + int(signum))
+    for _signal in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(_signal, _interrupt)
+        except (ValueError, OSError):
+            pass
     print(f"run {run_artifacts.directory.name} -> {run_artifacts.directory}", flush=True)
 
     engine = Trainer(config, config["_adjacency"], args.device, arm=args.arm)
     model = engine.model
     print(f"arm {args.arm}: {sum(p.numel() for p in model.parameters()):,} parameters", flush=True)
+    run_artifacts.metadata["parameter_counts"] = {
+        "total": int(sum(p.numel() for p in model.parameters())),
+        "mechanism": int(model.mechanism_parameter_count()) if hasattr(model, "mechanism_parameter_count") else 0}
+    run_artifacts.write_json("metadata.json", run_artifacts.metadata)
     if hasattr(model, "prepare"):
         model.prepare(raw, {k: {"step": v["index"] - config["input_length"]} for k, v in splits.items()},
                       scaler.mean, scaler.std, config["input_length"], config["N_t"])
@@ -128,6 +154,11 @@ def main(argv=None):
 
     start, best, best_epoch, history, best_state = 0, float("inf"), -1, [], None
     last_checkpoint_path = os.path.join(run_dir, "checkpoints", "last.pt")
+    if args.resume and not os.path.exists(last_checkpoint_path):
+        # silently starting a fresh run in the directory the caller named as a resume is how a typo becomes a run
+        # that looks resumed and is not
+        raise SystemExit(f"--resume {args.resume} has no checkpoints/last.pt: nothing to resume. Check the path, or "
+                         f"start a new run without --resume.")
     if args.resume and os.path.exists(last_checkpoint_path):
         checkpoint = torch.load(last_checkpoint_path, map_location="cpu", weights_only=False)
         model.load_state_dict(checkpoint["model"]); engine.optimizer.load_state_dict(checkpoint["opt"])
@@ -182,6 +213,26 @@ def main(argv=None):
                  "test_at_final": {"mae": at_final["mae"], "rmse": at_final["rmse"]},
                  "best_epoch": best_epoch, "best_val_mae": best})
     run_artifacts.close("awaiting-backup", epochs_run=len(history), best_epoch=best_epoch)
+    if args.smoke:
+        diagnostics = getattr(model, "last_diagnostics", {}) or {}
+        rule_mae = None
+        if int(config.get("lag", config["N_t"])) < len(raw):
+            origins = np.asarray(splits["test"]["index"])
+            lag_steps = int(config.get("lag", config["N_t"]))
+            lagged_targets = raw[origins[:, None] + np.arange(config["output_dim"])[None, :] - lag_steps]
+            smoke_targets = splits["test"]["y"][..., 0]
+            scored = smoke_targets != 0
+            rule_mae = float(np.abs(lagged_targets - smoke_targets)[scored].mean())
+        print("SMOKE RUN - a wiring check, not a result.", flush=True)
+        print(f"  the gate's warmup and ramp are disabled (rewind_warmup=0, rewind_ramp=0), so the gate is open from "
+              f"the first step and this arm is the repeat-last-week rule: mean |w| "
+              f"{diagnostics.get('weight_abs_mean', float('nan')):.4f}, firing on "
+              f"{diagnostics.get('fire_rate', float('nan')) * 100:.1f}% of cells.", flush=True)
+        if rule_mae is not None:
+            print(f"  the repeat-last-week rule alone scores {rule_mae:.4f} MAE on the same {len(splits['test']['index'])} "
+                  f"test windows; this run scored {at_best['mae']:.4f}.", flush=True)
+        print(f"  {len(splits['test']['index'])} windows, one epoch, an untrained backbone. No number from this run is a "
+              f"measurement, and src/utils/report.py refuses to score it.", flush=True)
     print(f"test MAE at best {at_best['mae']:.4f} | at final {at_final['mae']:.4f} | best epoch {best_epoch} | "
           f"wrote {run_dir}", flush=True)
     return 0

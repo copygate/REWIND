@@ -51,7 +51,9 @@ SKIP = {"test_rename_preserves_structure.py", "provenance_check.py"}
 
 # Added by later commits, not by the rename. Named one by one, with the commit that added it, so the
 # file-set check keeps catching anything the rename itself might have added or dropped.
-ADDED_AFTER_THE_RENAME = {"download.py"}          # the data commit: the array fetcher and checker
+ADDED_AFTER_THE_RENAME = {"download.py",         # the data commit: the array fetcher and checker
+                           "test_end_to_end.py",      # the integration test: the chain from array to verdict
+                           "test_smoke_and_report_refusals.py"}  # the refusals the falsifier needed after the audit
 
 # both spellings normalise to the same placeholder: the string is a name, not data
 STRING_ATTR_NAMES = {

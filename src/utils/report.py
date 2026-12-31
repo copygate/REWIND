@@ -31,22 +31,44 @@ from utils.engine import build_model
 
 RESULT_EPOCHS = 300          # the full protocol
 RESULT_SEEDS = 3
+MINIMUM_TEST_WINDOWS = 100   # below this a "test split" is a wiring check; PeMS08 ships 3,549
 
 
 # ------------------------------------------------------------------ predictions from a finished run
-def load_run(run_dir, config):
-    """A finished run's saved predictions, and the config that produced them. Nothing is rebuilt.
+def load_run(run_dir, role):
+    """A finished run's saved predictions, and the identity the run itself recorded. Nothing is rebuilt.
 
     The first version of this function rebuilt the arm from its checkpoint and scored it, and it was wrong in a way
     nothing caught for a day: the gate's schedule (`_epoch`) is not in a state dict, so a rebuilt arm sat at epoch 0,
     its weight was masked to zero by the warmup, and the report scored the bare backbone of a model trained with the
-    gate open. On the fixture that read 43.36 against the run's own 7.59, and it printed a verdict about the wrong
-    model. Reading `preds_best.npz` makes the report a function of an artefact rather than of a rebuild, which is also
-    what makes it checkable by someone who does not trust this code: `tests/test_report_matches_run.py` requires the
-    report's number to equal the run's own `metrics.json`.
+    gate open. Reading `preds_best.npz` makes the report a function of an artefact.
+
+    The second version read the arm from the run but the dataset, the epoch count and the seed from `--config_path`,
+    which is the file the caller typed, not the run. That is how a two-epoch run could be reported as "SIGNAL - 300
+    epochs", and how a copy of one arm's directory could be scored as another arm. Every identity field now comes from
+    the run's own `config.json` and `metadata.json`, and a run that cannot prove it is the run the caller asked for is
+    refused rather than scored. `role` is what the caller believes this directory is: `arm`, `base` or `blind`.
     """
-    run_config = dict(config)
-    run_config["arm"] = json.load(open(os.path.join(run_dir, "config.json")))["arm"]
+    config_path = os.path.join(run_dir, "config.json")
+    metadata_path = os.path.join(run_dir, "metadata.json")
+    if not os.path.exists(config_path) or not os.path.exists(metadata_path):
+        raise SystemExit(f"{run_dir} has no config.json/metadata.json: it is not a run directory this report can read")
+    run_config = json.load(open(config_path))
+    run_metadata = json.load(open(metadata_path))
+    arm = run_config.get("arm")
+    if arm is None:
+        raise SystemExit(f"{run_dir}/config.json records no arm; refusing to guess which one it was")
+    expected = {"arm": None, "base": "base", "blind": "rewind_blind"}[role]
+    if expected is not None and arm != expected:
+        raise SystemExit(f"--{role}-run points at a run whose arm is {arm!r}; this argument is for {expected!r}")
+    if role == "arm" and arm == "base":
+        raise SystemExit("--arm-run points at the backbone itself; the arm has to be the model being tested")
+    if run_config.get("smoke") or run_metadata.get("smoke"):
+        raise SystemExit(f"{run_dir} is a --smoke run: one epoch on sixteen windows with the gate's warmup disabled. "
+                         f"Its numbers are a wiring check, not a measurement, and this report will not score them")
+    epochs = run_metadata.get("epochs_run")
+    if epochs is None:
+        raise SystemExit(f"{run_dir}/metadata.json records no epochs_run; a report cannot say what the run trained")
     path = os.path.join(run_dir, "preds_best.npz")
     if not os.path.exists(path):
         raise SystemExit(f"no saved predictions at {path}: this report is a function of a run's artefacts, and the "
@@ -58,8 +80,39 @@ def load_run(run_dir, config):
     return {"pred": np.asarray(prediction_file["test_p"], dtype=np.float64), "real": np.asarray(prediction_file["test_y"], dtype=np.float64),
             "origins": np.asarray(prediction_file["origins"], dtype=np.int64),
             "weight": None if "weight" not in prediction_file.files else np.asarray(prediction_file["weight"], dtype=np.float64),
-            "cfg": run_config, "arm": run_config["arm"]}
+            "cfg": run_config, "arm": arm, "role": role, "directory": os.path.abspath(run_dir),
+            "dataset": run_config.get("dataset_class"), "epochs": int(epochs), "seed": run_config.get("seed"),
+            "splits": run_metadata.get("splits") or {}}
 
+
+def check_comparable(arm_run, base_run, blind_run):
+    """Refuse a comparison the report cannot prove is a comparison.
+
+    Three runs from one protocol share a dataset, a window set and an epoch budget. A report that scores two runs
+    that disagree on any of those is not comparing the arms; it is comparing whatever the caller happened to have on
+    disk, which is exactly how a copied directory becomes an ALIVE verdict.
+    """
+    if arm_run["dataset"] != base_run["dataset"]:
+        raise SystemExit(f"the arm ran on {arm_run['dataset']} and the base on {base_run['dataset']}: nothing here is comparable")
+    if arm_run["epochs"] != base_run["epochs"]:
+        raise SystemExit(f"the arm trained {arm_run['epochs']} epochs and the base {base_run['epochs']}: an undertrained "
+                         f"arm against a trained one is not a comparison")
+    if blind_run is not None:
+        if blind_run["dataset"] != arm_run["dataset"] or blind_run["epochs"] != arm_run["epochs"]:
+            raise SystemExit("the blind control was trained on another dataset or for another number of epochs")
+        if blind_run["arm"] == arm_run["arm"]:
+            raise SystemExit("--blind-run and --arm-run are the same arm; the control has to be a different model")
+    for run in (arm_run, base_run) + ((blind_run,) if blind_run is not None else ()):
+        if len(run["origins"]) < MINIMUM_TEST_WINDOWS:
+            raise SystemExit(f"the {run['role']} run was scored on {len(run['origins'])} test windows, below the "
+                             f"{MINIMUM_TEST_WINDOWS} this report will call a test split. A run that small is a wiring "
+                             f"check: its numbers are not a measurement and its verdict is not a verdict")
+    if np.array_equal(arm_run["pred"], base_run["pred"]):
+        raise SystemExit(f"{arm_run['directory']} and {base_run['directory']} hold identical predictions: one of them "
+                         f"is a copy of the other, or both were scored from the same artefact. Refusing to report a "
+                         f"comparison between a run and itself")
+    if arm_run["arm"] == base_run["arm"]:
+        raise SystemExit(f"--arm-run and --base-run are both {arm_run['arm']!r}: the report would compare a run with itself")
 
 def rule_masks(raw, origins, input_length=12, lag_steps=2016, forecast_horizon=12):
     """Per (window, sensor): does the exact-match rule fire; and the lagged target values it would substitute."""
@@ -112,14 +165,22 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     config = json.load(open(args.config_path))
-    arm_run = load_run(args.arm_run, config)
-    base_run = load_run(args.base_run, config)
+    arm_run = load_run(args.arm_run, "arm")
+    base_run = load_run(args.base_run, "base")
+    blind_run = load_run(args.blind_run, "blind") if args.blind_run else None
+    check_comparable(arm_run, base_run, blind_run)
+    if config.get("dataset_class") and arm_run["dataset"] and config["dataset_class"] != arm_run["dataset"]:
+        raise SystemExit(f"--config_path is for {config['dataset_class']} and the run is {arm_run['dataset']}")
+    # a day-block bootstrap over one block resamples the same block every time: lo == hi == change, so every
+    # interval "excludes zero" and every verdict is an artefact of the window count rather than of the model
+    day_block_count = int(len(np.unique(util.day_blocks(arm_run["origins"], int(config["output_dim"])))))
+    if day_block_count < 2:
+        raise SystemExit(f"the test windows cover {day_block_count} day block: a day-block bootstrap cannot say "
+                         f"anything from one block, and an interval of zero width is not an interval that excludes "
+                         f"zero. Refusing to print a verdict.")
     raw = np.load(os.path.join(config["data"], f"{config['dataset_class']}.npz"))["data"][:, :, 0].astype(np.float64)
     input_length, forecast_horizon = int(config["input_length"]), int(config["output_dim"])
     lag_steps = int(config.get("lag", 2016))
-    if not np.array_equal(arm_run["origins"], base_run["origins"]):
-        raise SystemExit("the two runs were scored on different windows; nothing here is comparable")
-
     targets, arm_predictions, base_predictions = arm_run["real"], arm_run["pred"], base_run["pred"]
     exact_match, match_fraction, lagged_values = rule_masks(raw, arm_run["origins"], input_length=input_length, lag_steps=lag_steps, forecast_horizon=forecast_horizon)
     # the model's targets are float32; a float64 comparison would call every cell a non-copy and make the rule look
@@ -135,14 +196,24 @@ def main(argv=None):
     rule_error = np.abs(rule_predictions - targets)
     day_block_index = util.day_blocks(arm_run["origins"], forecast_horizon)
 
+    # what the verdict rests on, printed with the verdict: a verdict whose inputs are invisible is the failure this
+    # script exists to prevent
+    run_identities = {}
+    for role, run in (("arm", arm_run), ("base", base_run)) + ((("blind", blind_run),) if blind_run is not None else ()):
+        run_identities[role] = {"directory": run["directory"], "arm": run["arm"], "dataset": run["dataset"],
+                                "epochs": run["epochs"], "seed": run["seed"],
+                                "test_windows": int(len(run["origins"])), "smoke": bool(run["cfg"].get("smoke"))}
     report_body = {
+        "runs": run_identities,
         "dataset": config.get("dataset_class"),
         "arm": arm_run["arm"], "base_arm": base_run["arm"],
-        "epochs": int(config["max_epoch"]), "seed": int(config["seed"]), "split": args.split,
+        "epochs": arm_run["epochs"], "seed": arm_run["seed"], "split": args.split,
         # one run is one seed. A result needs the full protocol at three seeds; this script scores one run at a
         # time, so what it prints is always a signal, whatever the epoch count says.
-        "label": ("SIGNAL - %d epochs, one seed: a direction check, not a result"
-                  % int(config["max_epoch"])),
+        # the run's own epoch count and seed, not the config file the caller typed: a two-epoch run reported as
+        # "SIGNAL - 300 epochs" is the label lying about the one thing it exists to disclose
+        "label": ("RESULT - %d epochs, seed %s" % (arm_run["epochs"], arm_run["seed"]) if arm_run["epochs"] >= RESULT_EPOCHS
+                  else "SIGNAL - %d epochs, one seed: a direction check, not a result" % arm_run["epochs"]),
         "cells": {"scored": int(scored_cells.sum()), "rule_fires": int(rule_fires.sum()), "rule_silent": int(rule_silent.sum()),
                   "rule_fire_share": round(float(rule_fires.sum() / max(scored_cells.sum(), 1)), 4)},
         "rule": util.gate_quality(np.repeat(exact_match[:, None, :], forecast_horizon, axis=1), targets == lagged_values, targets),
@@ -189,9 +260,8 @@ def main(argv=None):
         }
 
     # F3: the capacity-matched control
-    if args.blind_run:
-        blind_run_data = load_run(args.blind_run, config)
-        blind_error = np.abs(blind_run_data["pred"] - targets)
+    if blind_run is not None:
+        blind_error = np.abs(blind_run["pred"] - targets)
         report_body["comparisons"].append(
             compare_on_mask("F3 REWIND - blind control, cells the rule does not fire on", blind_error, arm_error, rule_silent,
                     day_block_index, args.reps))

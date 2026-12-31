@@ -48,9 +48,18 @@ contain.
 | **DEAD** | F1 fails | the rule stays a measurement finding; the model claim is dropped, not argued around |
 | **FAILS THE GUARD** | F1 holds, F2 fails | it buys the silent cells by losing the ones the rule gets right |
 | **RULE-EQUIVALENT** | F1 holds, F3 fails | a blind head with the same capacity does as well |
+| **DUPLICATE ARTEFACT** | F1 holds, F3 holds, F4 fails | the gain lives on the released arrays' duplicated sensors |
+| **INCOMPLETE** | F1 holds, F2 holds, F3 not run | the capacity control was not trained, so nothing is attributable |
 
 **Signal versus result.** One seed at sixty epochs is a **signal**: a direction check on F1 whose MAE is never quoted.
-A **result** is the released protocol at three seeds. The report labels its own output `SIGNAL` until then.
+A **result** is the released protocol at three seeds. The report labels its own output `SIGNAL` until then, and the
+label takes its epoch count and seed from the run's own `metadata.json`, not from the config file the caller typed.
+
+**F1 is not a paired difference.** The two arms start from identical backbone weights under one seed, but building the
+gate head consumes the global RNG, so the two runs draw different dropout masks from the first forward pass onward.
+Same seed, same data, gate exactly shut: the base arm and the arm's backbone reached validation MAE 94.31 and 92.17
+after one epoch on a synthetic fixture. F1 is therefore a difference between two separately trained runs, and the seed
+count has to absorb that initialisation noise (~2 MAE on that fixture) on top of the seed-to-seed spread.
 
 ## 3. The design pass: six ways to put repetition inside the model
 
