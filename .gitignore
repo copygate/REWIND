@@ -7,3 +7,4 @@ data/*/*.pkl
 data/graph/
 .pytest_cache/
 *.egg-info/
+data/*/scaler.json

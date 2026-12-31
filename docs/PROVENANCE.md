@@ -3,7 +3,7 @@
 **The code in `model/` is ours.** It is a from-scratch reimplementation of the architecture described by Pan et al.,
 *Neural Networks* 201 (2026) 108989, written from the paper's method section. No line of the authors' code is copied,
 vendored, imported or called: the architecture is cited, the code is not borrowed. `tests/test_no_borrowed_code.py`
-enforces that — it fails on any import edge out of `model/` into anything that is not the standard library, torch,
+enforces that, it fails on any import edge out of `model/` into anything that is not the standard library, torch,
 numpy or this repository, and it fails if a `vendor` directory ever reappears.
 
 ## Where it came from
@@ -15,12 +15,12 @@ below. **486,286 parameters** at PeMS08 (48 channels, 6 layers, 170 nodes).
 
 ## The two backbones are one implementation, and that is proven rather than inspected
 
-The framework repository holds two exports of the same implementation — the r2 tree, which the parity run executes, and
+The framework repository holds two exports of the same implementation, the r2 tree, which the parity run executes, and
 `cg2/baseline` at `3a1acca`, which is what this repository carries. They were ported into each other in a single
 process, and the result:
 
 * **486,286 parameters in both**, and the `state_dict` key sets are identical: nothing on one side only;
-* six keys differ in shape, all of them `residual_convs.N.weight` — `Conv1d` against `Conv2d` on the unused module the
+* six keys differ in shape, all of them `residual_convs.N.weight`, `Conv1d` against `Conv2d` on the unused module the
   release registers and never applies, with the same element count;
 * after reshaping those six, `load_state_dict(strict=True)` matches every key and the two models produce
   **bit-identical outputs** on 24 real PeMS08 windows at two different slot sets (`torch.equal` true);
@@ -52,7 +52,7 @@ Its `tests/test_weight_port.py` is not here either: it loads a released checkpoi
 ship no released checkpoint. The port result above is the part of that test worth keeping, and it is recorded here as a
 measurement rather than shipped as a test that cannot run.
 
-Its training path is not here either — including the `released` and `ours` presets, whose `ours` is the small
+Its training path is not here either, including the `released` and `ours` presets, whose `ours` is the small
 configuration a development run used. This repository has one configuration per dataset in `config/`, at the released
 numbers, and no preset that could quietly stand in for them.
 
