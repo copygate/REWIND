@@ -3,14 +3,14 @@ import numpy as np
 import torch
 from conftest import LAG, N, S, T, planted_array, show, topology
 
-from util import make_batch_week_lagged
-from model.REWIND import REWIND
-from model.DSTFGCN import DSTFGCN, BackboneConfig
+from utils.util import make_batch_week_lagged
+from module.REWIND import REWIND
+from module.DSTFGCN import DSTFGCN, BackboneConfig
 
 
 def test_the_future_is_not_read():
     raw = planted_array()
-    from util import chronological_splits
+    from utils.util import chronological_splits
     splits = chronological_splits(len(raw), input_length=T, forecast_horizon=T)
     training_steps = np.unique(np.asarray(splits["train"]["step"]) + T)
     flow_mean, flow_std = float(raw[training_steps].mean()), float(raw[training_steps].std())

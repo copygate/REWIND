@@ -113,7 +113,7 @@ not what these digests were taken from.
 
 ## Derived files (not in git)
 
-`pre_process_data.py` writes these, and `.gitignore` keeps them out of the repository:
+`src/utils/pre_process_data.py` writes these, and `.gitignore` keeps them out of the repository:
 
 ```
 data/<dataset>/train.npz   x (n, 12, nodes, 1), y (n, 12, nodes, 1), index (n,)
@@ -123,7 +123,7 @@ data/<dataset>/scaler.json the training mean and standard deviation
 ```
 
 ```bash
-python pre_process_data.py --dataset PEMS08 --config config/PEMS08.json
+python src/utils/pre_process_data.py --dataset PEMS08 --config config/PEMS08.json
 ```
 
 Measured on this tree, one dataset at a time:
@@ -135,6 +135,6 @@ Measured on this tree, one dataset at a time:
 | PEMS07 | 16,911 / 5,622 / 5,622 | 309.475946 / 189.508265 |
 | PEMS08 | 10,690 / 3,548 / 3,549 | 229.999603 / 145.598770 |
 
-The three split files are float32 and, for PEMS07, about 1.4 GB each before compression. `pre_process_data.py` builds
+The three split files are float32 and, for PEMS07, about 1.4 GB each before compression. `src/utils/pre_process_data.py` builds
 them with `np.stack`, which holds the window list and the stacked array at the same time, so PEMS07 needs roughly
 3 GB of free memory to build; a laptop with 8 GB is fine, a 2 GB container is not.

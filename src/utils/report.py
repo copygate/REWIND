@@ -1,6 +1,6 @@
 """Score REWIND against the two things it has to beat, on the cells that decide it.
 
-    python3 report.py --config_path config/PEMS08.json --arm-run save/rewind-s1-... --base-run save/base-s1-...
+    python3 src/utils/report.py --config_path config/PEMS08.json --arm-run save/rewind-s1-... --base-run save/base-s1-...
 
 The question, fixed in docs/DESIGN.md before the model was built:
 
@@ -20,11 +20,14 @@ import os
 import sys
 from pathlib import Path
 
+if __package__ in (None, ""):            # run as a script: put src/ on the path so the package imports resolve
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 import numpy as np
 import torch
 
-import util
-from engine import build_model
+from utils import util
+from utils.engine import build_model
 
 RESULT_EPOCHS = 300          # the full protocol
 RESULT_SEEDS = 3

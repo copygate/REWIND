@@ -53,5 +53,5 @@ the author has to own.
 | writing-good-tests | finding 3 (change detectors), finding 2 (mirror/snapshot) | mock guidance: the suite uses no mocks |
 | verify-evidence | nothing to verify: the repository ships no figure and no result number; the only numbers are the synthetic fixture's, and they are labelled as such | the plotting and image-crop routines, which have no subject here |
 | torch-geometric review | finding 4, from its "state the tested stack" standard | the PyG API material: this repository imports `torch`, not `torch_geometric`, and adding it would be a dependency it does not need |
-| pytorch-lightning | seed and determinism practice, already followed (`torch.manual_seed` and `np.random.seed` in `train.py`) | the framework itself: converting this repository to Lightning is a rewrite, not a review |
+| pytorch-lightning | seed and determinism practice, already followed (`torch.manual_seed` and `np.random.seed` in `src/main.py`) | the framework itself: converting this repository to Lightning is a rewrite, not a review |
 | research-loop / research-intelligence | the negative-result standard: the README's "No result exists yet" and the falsifier's refusal to print ALIVE without F3 already meet it | literature search and ideation material, which belongs to the paper, not to this code |

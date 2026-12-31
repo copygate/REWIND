@@ -15,7 +15,7 @@ import os
 
 import numpy as np
 
-import report as report_module
+from utils import report as report_module
 from test_learning import synthetic_dataset, train_arm
 
 

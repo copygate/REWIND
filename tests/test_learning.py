@@ -17,8 +17,8 @@ import numpy as np
 import torch
 from conftest import LAG, N, S, T, planted_array, show
 
-import pre_process_data
-import train as train_module
+from utils import pre_process_data
+import main as train_module
 
 REPEAT = (0, 1, 2)
 

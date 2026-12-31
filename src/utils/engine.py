@@ -1,16 +1,16 @@
 """The trainer: one model, its optimiser, and the two steps a run consists of.
 
 `trainer.train` is one batch of training and `trainer.eval` one batch of scoring; the epoch loop, the checkpoint rule
-and the final test pass live in `train.py`, which is where the published repository puts them too. The reason the split
+and the final test pass live in `src/main.py`, which is where the published repository puts them too. The reason the split
 is the same is not imitation: it is that the loop is the part a reader has to check for leakage, and it should be in
 one screen of one file.
 """
 import torch
 import torch.optim as optim
 
-import util
-from model.DSTFGCN import DSTFGCN, BackboneConfig
-from model.REWIND import REWIND
+from utils import util
+from module.DSTFGCN import DSTFGCN, BackboneConfig
+from module.REWIND import REWIND
 
 ARMS = ("base", "rewind", "rewind_blind", "rewind_sim")
 

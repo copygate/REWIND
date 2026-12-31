@@ -11,7 +11,7 @@ import os
 import pytest
 import torch
 
-import oracle_tilt
+from utils import oracle_tilt
 from test_learning import synthetic_dataset, train_arm
 
 

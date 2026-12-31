@@ -12,7 +12,7 @@ exists.** The oracle test costs CPU only, reuses a base run we need anyway, and 
 this design describes. If the bound is below the falsifier's threshold, the mechanism is dead before it costs a GPU
 hour, and the honest answer to "does the calendar get anything wrong that the input could correct" is "not measurably".
 
-**The oracle is prepared and unrun.** `oracle_tilt.py` implements it: it takes a finished base run, wraps every
+**The oracle is prepared and unrun.** `src/utils/oracle_tilt.py` implements it: it takes a finished base run, wraps every
 temporal graph's `logits` without editing the backbone, sweeps a grid of (direction, strength) tilts over a split, and
 writes `oracle_tilt.json` with the gain, its paired day-block interval, the share of windows improved, the direction
 and strength each window chose, and a verdict against the 0.10 / 0.15 thresholds below. It refuses to run without a
@@ -61,9 +61,9 @@ L' = L + alpha * u[b, n] * V[t, s]                    alpha a learned scalar, in
 released one bit for bit at initialisation, and every later difference is the modulation's. The softmax keeps it
 bounded: the tilt can only move attention between the twelve steps, never add energy.
 
-**Where it enters, as a diff.** `model/modulation.py`, a subclass `ModulatedTemporalGraph(TemporalGraph)` that
+**Where it enters, as a diff.** `src/module/modulation.py`, a subclass `ModulatedTemporalGraph(TemporalGraph)` that
 overrides `logits` and reads the pooled window from an attribute that is set before a forward pass. Installed by
-`install_modulation(backbone, config)` at build time, so `model/` is not edited by the experiment. The cost of that
+`install_modulation(backbone, config)` at build time, so `src/module/` is not edited by the experiment. The cost of that
 choice is a hook instead of an argument; now that the backbone is our own code, the cleaner version is a plain
 argument, and that is a decision for whoever builds it.
 

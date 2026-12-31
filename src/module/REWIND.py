@@ -322,7 +322,7 @@ class REWIND(nn.Module):
 
         The ridge makes opening cost something, so a gate that fires everywhere is only cheap if it is right.
         """
-        from util import masked_huber
+        from utils.util import masked_huber
         from torch.nn import functional as F
         backbone_loss = masked_huber(predictions, targets)
         gate_logit, forecast, lagged_values = self.last_diagnostics.get("logit"), self.last_diagnostics.get("forecast"), self.last_diagnostics.get("lagged")

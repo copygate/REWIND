@@ -4,9 +4,9 @@ Three checks, all of them mechanical:
 
 1. no directory named `vendor` anywhere: a copy of someone else's code inside our tree looks like ours until someone
    opens the directory, which is the worst kind of provenance;
-2. every import out of `model/` resolves to the standard library, torch, numpy or this repository — anything else is
+2. every import out of `src/module/` resolves to the standard library, torch, numpy or this repository — anything else is
    either a dependency we did not declare or somebody else's module;
-3. no module under `model/` points at the authors' repository, by URL or by path.
+3. no module under `src/module/` points at the authors' repository, by URL or by path.
 
 The claim "the code is ours" is the repository's central claim. A claim without a test is a hope.
 """
@@ -15,10 +15,12 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL = ROOT / "model"
+MODEL = ROOT / "src" / "module"
 
 ALLOWED = {"torch", "numpy", "math", "dataclasses", "typing", "functools", "itertools", "collections", "warnings",
            "__future__", "model", "util", "engine", "artifacts", "report", "train", "pre_process_data", "oracle_tilt"}
+# The layout move: the code lives in two packages under src/ now, so those are the names an import out of it uses.
+ALLOWED = ALLOWED | {"module", "utils", "main"}
 
 
 def module_imports(path):
@@ -47,7 +49,7 @@ def test_every_import_from_the_model_is_declared():
             if module_name not in ALLOWED:
                 offenders.append(f"{path.name}:{line_number} imports {module_name!r}")
     print(f"[provenance] imports checked: {len(list(MODEL.glob('*.py')))} modules, offenders {offenders}")
-    assert not offenders, ("an import out of model/ is neither the standard library, torch, numpy nor ours: "
+    assert not offenders, ("an import out of src/module/ is neither the standard library, torch, numpy nor ours: "
                            + "; ".join(offenders))
 
 

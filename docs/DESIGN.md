@@ -26,7 +26,7 @@ Two properties make it a rule rather than a model, and both are also where the h
 
 ## 2. The falsifier, fixed before the build
 
-`python report.py` computes every line of it from a run's saved predictions and prints a verdict against it.
+`python src/utils/report.py` computes every line of it from a run's saved predictions and prints a verdict against it.
 
 **F1, the question.** On the scored test cells where the exact-match rule does **not** fire, REWIND's MAE is lower
 than the backbone's, and the paired day-block bootstrap 95% interval on the difference excludes zero. (The rule leaves
@@ -159,16 +159,16 @@ be measurably less selective, so this section cannot go stale without a test fai
 ## 6. Where it lives
 
 ```
-train.py               the entry point: one arm, one config, one run directory
-engine.py              the trainer and the arm registry
-util.py                data, batches, scaler, metrics, bootstrap
-pre_process_data.py    the released array and graph -> the three split files
-report.py              the falsifier
-oracle_tilt.py         the pre-run upper bound on input-modulated temporal graphs
-artifacts.py           the run directory: config, metadata, history, checkpoints, predictions, status
-model/                 the backbone (DSTFGCN.py, spatial_block.py, temporal_block.py, linear_block.py)
-model/REWIND.py        the model
-tests/                 identity, evidence, causality, learning (the saturation guard), report, no-borrowed-code
+src/main.py                  the entry point: one arm, one config, one run directory
+src/module/DSTFGCN.py        the backbone (with spatial_block.py, temporal_block.py, linear_block.py)
+src/module/REWIND.py         the model
+src/utils/engine.py          the trainer and the arm registry
+src/utils/util.py            data, batches, scaler, metrics, bootstrap
+src/utils/pre_process_data.py  the released array and graph -> the three split files
+src/utils/report.py          the falsifier
+src/utils/oracle_tilt.py     the pre-run upper bound on input-modulated temporal graphs
+src/utils/artifacts.py       the run directory: config, metadata, history, checkpoints, predictions, status
+tests/                       identity, evidence, causality, learning (the saturation guard), report, no-borrowed-code
 docs/PROVENANCE.md     what the backbone is, what it was taken from, and what was deliberately not taken
 ```
 
@@ -199,11 +199,11 @@ the first epoch is the number to trust.
 ## 9. The run plan
 
 ```bash
-python pre_process_data.py --dataset PEMS08 --config config/PEMS08.json
-python train.py --config_path config/PEMS08.json --arm base       --epochs 60
-python train.py --config_path config/PEMS08.json --arm rewind  --epochs 60
-python train.py --config_path config/PEMS08.json --arm rewind_blind --epochs 60
-python report.py --config_path config/PEMS08.json --arm-run save/rewind-* --base-run save/base-* --blind-run save/rewind_blind-*
+python src/utils/pre_process_data.py --dataset PEMS08 --config config/PEMS08.json
+python src/main.py --config_path config/PEMS08.json --arm base       --epochs 60
+python src/main.py --config_path config/PEMS08.json --arm rewind  --epochs 60
+python src/main.py --config_path config/PEMS08.json --arm rewind_blind --epochs 60
+python src/utils/report.py --config_path config/PEMS08.json --arm-run save/rewind-* --base-run save/base-* --blind-run save/rewind_blind-*
 ```
 
 Kill rules, written now:

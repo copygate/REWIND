@@ -1,6 +1,6 @@
 """The oracle test for input-modulated temporal graphs: an upper bound, measured before anything is trained.
 
-    python oracle_tilt.py --config_path config/PEMS08.json --run save/base-s1-... --split val
+    python src/utils/oracle_tilt.py --config_path config/PEMS08.json --run save/base-s1-... --split val
 
 What it answers. The design in `docs/DESIGN-temporal-modulation.md` proposes tilting the temporal graph's logits by a
 bounded, input-conditioned term. Before training such a term, this measures the best any tilt of that shape could do
@@ -20,14 +20,19 @@ import argparse
 import json
 import os
 import pickle
+import sys
 import time
+from pathlib import Path
+
+if __package__ in (None, ""):            # run as a script: put src/ on the path so the package imports resolve
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np
 import torch
 
-import util
-from engine import build_model
-from train import load_split, score
+from utils import util
+from utils.engine import build_model
+from main import load_split, score
 
 
 def tilt_directions(n_steps, taus=(0.5, 1.0, 2.0, 4.0, 8.0)):
@@ -48,7 +53,7 @@ def tilt_directions(n_steps, taus=(0.5, 1.0, 2.0, 4.0, 8.0)):
 
 def find_temporal_graphs(model):
     """Every TemporalGraph module in the model, found by name so nothing in the backbone has to know about this."""
-    from model.temporal_block import TemporalGraph
+    from module.temporal_block import TemporalGraph
     return [m for m in model.modules() if isinstance(m, TemporalGraph)]
 
 

@@ -8,8 +8,8 @@ import numpy as np
 import torch
 from conftest import LAG, N, S, T, planted_array, show, topology
 
-from model.REWIND import REWIND
-from model.DSTFGCN import DSTFGCN, BackboneConfig
+from module.REWIND import REWIND
+from module.DSTFGCN import DSTFGCN, BackboneConfig
 
 
 def tiny_backbone(sensor_count=N, feature_width=8, layer_count=1, slot_count=S):
@@ -18,7 +18,7 @@ def tiny_backbone(sensor_count=N, feature_width=8, layer_count=1, slot_count=S):
 
 
 def prepared_splits(raw):
-    from util import chronological_splits
+    from utils.util import chronological_splits
     splits = chronological_splits(len(raw), input_length=T, forecast_horizon=T)
     training_steps = np.unique(np.asarray(splits["train"]["step"]) + T)
     return splits, float(raw[training_steps].mean()), float(raw[training_steps].std())
@@ -32,7 +32,7 @@ def test_the_arm_is_the_backbone_at_epoch_zero():
     arm = REWIND(backbone, slot_count=S, lag_steps=LAG)
     arm.prepare(raw, splits, flow_mean, flow_std, T, S)
     arm.eval(); backbone.eval()
-    from util import make_batch_week_lagged
+    from utils.util import make_batch_week_lagged
     origins = np.asarray(splits["val"]["step"])[:4] + T
     inputs, week_earlier_window, lagged_values, targets, slots = make_batch_week_lagged(raw, flow_mean, flow_std, origins, T, T, S, LAG)
     with torch.no_grad():

@@ -6,7 +6,7 @@ twelve steps apart share eleven of their input steps and are therefore not indep
 import numpy as np
 import torch
 
-from model.DSTFGCN import DSTFGCN, BackboneConfig  # noqa: F401  (the backbone is what a batch is built for)
+from module.DSTFGCN import DSTFGCN, BackboneConfig  # noqa: F401  (the backbone is what a batch is built for)
 
 
 def chronological_splits(T, input_length=12, forecast_horizon=12, split_fractions=(0.6, 0.8)):

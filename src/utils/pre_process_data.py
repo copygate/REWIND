@@ -1,6 +1,6 @@
 """Build the three split files the model reads, from the released array and the released graph.
 
-    python3 pre_process_data.py --dataset PEMS08
+    python3 src/utils/pre_process_data.py --dataset PEMS08
 
 Reads  data/PEMS08/PEMS08.npz          the released array, key `data`, shape (steps, nodes, channels)
        data/graph/adj_O8.pkl           the released adjacency pickle (entry 2)

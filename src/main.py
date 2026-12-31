@@ -1,6 +1,6 @@
 """Train one arm and score it. The entry point, in the shape of the published repository's.
 
-    python3 train.py --config_path config/PEMS08.json --device cuda:0 --arm rewind
+    python3 src/main.py --config_path config/PEMS08.json --device cuda:0 --arm rewind
 
 Every arm goes through the same loop, the same splits, the same scaler, the same checkpoint rule and the same metrics.
 The run directory (under the config's `save`) holds its config, metadata, history, both checkpoints, both prediction
@@ -16,9 +16,9 @@ import time
 import numpy as np
 import torch
 
-import util
-from artifacts import RunArtifacts, allocate_run_dir
-from engine import ARMS, build_model, Trainer
+from utils import util
+from utils.artifacts import RunArtifacts, allocate_run_dir
+from utils.engine import ARMS, build_model, Trainer
 
 
 def load_split(folder, name):

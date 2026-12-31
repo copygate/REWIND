@@ -8,7 +8,7 @@ import numpy as np
 import torch
 from conftest import LAG, N, S, T, planted_array
 
-import util
+from utils import util
 
 
 def window_origins(window_count=4):

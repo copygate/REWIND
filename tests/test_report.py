@@ -1,8 +1,8 @@
 """The falsifier's arithmetic, on synthetic error arrays where the right answer is known by construction."""
 import numpy as np
 
-import util as metrics
-from report import compare_on_mask, distinct_sensor_columns, rule_masks
+from utils import util as metrics
+from utils.report import compare_on_mask, distinct_sensor_columns, rule_masks
 
 
 def block_index(window_count):

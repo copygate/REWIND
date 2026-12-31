@@ -1,15 +1,15 @@
 # Provenance of the backbone
 
-**The code in `model/` is ours.** It is a from-scratch reimplementation of the architecture described by Pan et al.,
+**The code in `src/module/` is ours.** It is a from-scratch reimplementation of the architecture described by Pan et al.,
 *Neural Networks* 201 (2026) 108989, written from the paper's method section. No line of the authors' code is copied,
 vendored, imported or called: the architecture is cited, the code is not borrowed. `tests/test_no_borrowed_code.py`
-enforces that, it fails on any import edge out of `model/` into anything that is not the standard library, torch,
+enforces that, it fails on any import edge out of `src/module/` into anything that is not the standard library, torch,
 numpy or this repository, and it fails if a `vendor` directory ever reappears.
 
 ## Where it came from
 
 Taken from our framework repository's own implementation at commit
-`3a1acca307a1c54913212feeb6be75c1758e4f09` and split into this repository's layout (`model/DSTFGCN.py`,
+`3a1acca307a1c54913212feeb6be75c1758e4f09` and split into this repository's layout (`src/module/DSTFGCN.py`,
 `temporal_block.py`, `spatial_block.py`, `linear_block.py`). The classes are unchanged apart from the two corrections
 below. **486,286 parameters** at PeMS08 (48 channels, 6 layers, 170 nodes).
 
@@ -34,7 +34,7 @@ nothing in the default path depends on that switch.
 ## The two fidelity corrections, made before any run
 
 Both correct our code towards the released implementation. They are ours, they are stated as corrections, and they are
-the only places where `model/` differs from the commit above.
+the only places where `src/module/` differs from the commit above.
 
 | where | before | after | why |
 | --- | --- | --- | --- |
@@ -45,7 +45,7 @@ the only places where `model/` differs from the commit above.
 
 The framework repository also carries a `scaler.py` that fits on the raw training rows (229.661263 / 145.641558). This
 repository does not use it: our scaler is the released convention, fitted on the stacked training windows, computed by
-`pre_process_data.py` and recorded in `data/<DS>/scaler.json`. A backbone that arrived carrying the other convention
+`src/utils/pre_process_data.py` and recorded in `data/<DS>/scaler.json`. A backbone that arrived carrying the other convention
 would put a 0.338 shift in the mean exactly where nobody would look for it.
 
 Its `tests/test_weight_port.py` is not here either: it loads a released checkpoint to test weight compatibility, and we
@@ -76,21 +76,21 @@ Two consequences worth stating rather than discovering:
   not load into this tree: the parameter names differ (`residual_convs` is now `unused_residual_convs`, `head` is
   `output_projection`, `tcn` is `temporal_conv`, `fc` is `projection`, and so on). Nothing is lost, because this
   repository ships no released checkpoint; a run directory from before the rename keeps its own predictions, which
-  is what `report.py` scores.
+  is what `src/utils/report.py` scores.
 * **The buffer names changed too**, for the same reason: `RepeatEvidence` registers `recent_match_rate` and
   `buffers_fitted` where it used to register `recent_rate` and `fitted`, and the names in `REWIND.prepare`'s freeze
   list changed with them.
 
 The paper's symbols were kept: `d_s`, `d_t`, `K`, `L`, `T`, the Tucker rank letters `H, L, J, K` and the factor
 names `w_t, w_n, w_s, w_e`, because the code has to read against the paper a reader is holding. The tensor-shape
-letters `B, N, T, d, C, H` were kept for the same reason at the smaller scale: every docstring in `model/` defines
+letters `B, N, T, d, C, H` were kept for the same reason at the smaller scale: every docstring in `src/module/` defines
 them at first use, and a docstring that says `(B, N, T, d)` over a parameter called `block_input` would be worse
 documentation than the letter is.
 
 ## The textual check, and what it measured
 
 `tests/test_no_borrowed_code.py` checks the structural part of the claim above: no vendored directory, no import edge
-out of `model/`, no reference to the authors' repository. None of those can catch code copied into a file with the
+out of `src/module/`, no reference to the authors' repository. None of those can catch code copied into a file with the
 names changed, and a check that could needs the release itself, which is deliberately not shipped here.
 
 `scripts/provenance_check.py` is that check, and it runs from a clone of the release:
@@ -106,7 +106,7 @@ prints the counts and every shared line with the file it came from, and exits no
 explicit whitelist of language boilerplate at the top of the script.
 
 **Measured 31 December 2026** against `github.com/SYLan2019/DSTFGCN` at its default branch: 12 `.py` files and 638
-normalised lines upstream, 24 files and 2,082 lines here, **21 lines on both sides**. Eleven are whitelisted
+normalised lines upstream, 25 files and 2,282 lines here, **21 lines on both sides**. Eleven are whitelisted
 boilerplate (library imports, `super().__init__()`, the four statements of a training step, the entry-point guard).
 The other ten are listed by the script on every run. Six are language or framework boilerplate that the whitelist
 does not happen to carry (`def forward(self, x):`, `with torch.no_grad():`, `parser = argparse.ArgumentParser()`,
