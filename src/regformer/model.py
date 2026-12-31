@@ -24,7 +24,7 @@ The falsifier this arm exists to answer (written before the arm, in `docs/repeat
 where the exact-match rule does NOT fire, the arm must beat the backbone it was trained with, with a paired
 day-block interval excluding zero, and on the cells where the rule does fire it must not be worse than the rule.
 
-Nothing here has a result. It has tests, in `tests/unit/test_repeat_gate.py`.
+Nothing here has a result. It has tests, in `tests/`.
 """
 from __future__ import annotations
 

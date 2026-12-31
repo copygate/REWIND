@@ -1,7 +1,7 @@
 """Score the repeat-gate arm against the two things it has to beat, on the cells that decide it.
 
     python3 -m regformer.report --prepared runs/prepared-pems08 \\
-        --arm-run runs/repeat_gate-s0-... --base-run runs/base-s0-... [--blind-run runs/repeat_gate_blind-s0-...]
+        --arm-run runs/regformer-s0-... --base-run runs/base-s0-... [--blind-run runs/regformer_blind-s0-...]
 
 The question this script answers is fixed in `docs/DESIGN.md` and was written before the arm:
 
