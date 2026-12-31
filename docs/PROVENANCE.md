@@ -86,3 +86,33 @@ names `w_t, w_n, w_s, w_e`, because the code has to read against the paper a rea
 letters `B, N, T, d, C, H` were kept for the same reason at the smaller scale: every docstring in `model/` defines
 them at first use, and a docstring that says `(B, N, T, d)` over a parameter called `block_input` would be worse
 documentation than the letter is.
+
+## The textual check, and what it measured
+
+`tests/test_no_borrowed_code.py` checks the structural part of the claim above: no vendored directory, no import edge
+out of `model/`, no reference to the authors' repository. None of those can catch code copied into a file with the
+names changed, and a check that could needs the release itself, which is deliberately not shipped here.
+
+`scripts/provenance_check.py` is that check, and it runs from a clone of the release:
+
+```bash
+python3 scripts/provenance_check.py --fetch
+python3 scripts/provenance_check.py --upstream /path/to/DSTFGCN --json
+```
+
+It normalises both sides identically (comments cut at the first `#`, whitespace inside a line collapsed, blank lines
+and lines shorter than twelve characters dropped), compares every `.py` file on each side against every file here,
+prints the counts and every shared line with the file it came from, and exits non-zero if a shared line is not in the
+explicit whitelist of language boilerplate at the top of the script.
+
+**Measured 31 December 2026** against `github.com/SYLan2019/DSTFGCN` at its default branch: 12 `.py` files and 638
+normalised lines upstream, 24 files and 2,082 lines here, **21 lines on both sides**. Eleven are whitelisted
+boilerplate (library imports, `super().__init__()`, the four statements of a training step, the entry-point guard).
+The other ten are listed by the script on every run. Six are language or framework boilerplate that the whitelist
+does not happen to carry (`def forward(self, x):`, `with torch.no_grad():`, `parser = argparse.ArgumentParser()`,
+`from pathlib import Path`, `outputs = []`, `class DSTFGCN(nn.Module):`). Four are interface names this repository
+shares on purpose, because it is laid out in the published repository's shape: `def metric(pred, real):`,
+`def get_iterator(self):`, `def __init__(self, mean, std):` and `engine.scheduler.step()`.
+
+No line of the authors' model logic, data pipeline or evaluation appears on both sides. The ten lines are names and
+skeletons; the whitelist was left short so that a reader sees them rather than a zero.

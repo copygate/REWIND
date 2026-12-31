@@ -27,7 +27,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = Path(__file__).with_name("rename_structure_before.json")
-SKIP = {"tests/test_rename_preserves_structure.py"}
+# This checker and the provenance script postdate the rename, so they have no baseline to be compared with. Any
+# file added later belongs in this set, with the reason; the test still fails on a file that disappeared.
+SKIP = {"tests/test_rename_preserves_structure.py", "scripts/provenance_check.py"}
 
 # both spellings normalise to the same placeholder: the string is a name, not data
 STRING_ATTR_NAMES = {
