@@ -107,7 +107,7 @@ prints the counts and every shared line with the file it came from, and exits no
 explicit whitelist of language boilerplate at the top of the script.
 
 **Measured 31 December 2026** against `github.com/SYLan2019/DSTFGCN` at its default branch: 12 `.py` files and 638
-normalised lines upstream, 32 files and 2,903 lines here, **21 lines on both sides**. Eleven are whitelisted
+normalised lines upstream, 33 files and 2,974 lines here, **21 lines on both sides**. Eleven are whitelisted
 boilerplate (library imports, `super().__init__()`, the four statements of a training step, the entry-point guard).
 The other ten are listed by the script on every run. Six are language or framework boilerplate that the whitelist
 does not happen to carry (`def forward(self, x):`, `with torch.no_grad():`, `parser = argparse.ArgumentParser()`,

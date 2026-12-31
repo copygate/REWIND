@@ -144,7 +144,7 @@ root; the configs' paths are relative to it.
 python -m pytest tests -q
 ```
 
-39 tests, about a minute on one CPU core, with no data and no GPU. Two of them are the chain rather than the
+43 tests, about a minute on one CPU core, with no data and no GPU. Two of them are the chain rather than the
 parts: `tests/test_end_to_end.py` runs the four entry points as a user runs them, from a directory outside the
 repository, and checks every artefact and the verdict at the end. The suite covers identity at epoch 0
 (the arm is the backbone bit for bit while the gate is shut), the evidence, causality (nothing at or after the origin is
@@ -219,7 +219,7 @@ to be evidence:
 python scripts/provenance_check.py --fetch
 ```
 
-It exits 1, and the run of 31 December 2026 reports **21 shared lines out of the 638 normalised lines upstream** (2,903
+It exits 1, and the run of 31 December 2026 reports **21 shared lines out of the 638 normalised lines upstream** (2,974
 lines here). Eleven of the 21 are on the script's open whitelist of library and framework boilerplate: `import numpy as
 np`, `loss.backward()`, `if __name__ == "__main__":` and the like. The other ten are the findings it names:
 `class DSTFGCN(nn.Module):`, `def forward(self, x):`, `with torch.no_grad():`, `from pathlib import Path`,

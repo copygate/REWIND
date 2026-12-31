@@ -186,7 +186,7 @@ metrics. An arm that declares none of the new batch flags gets exactly the batch
 
 ## 7. What the tests prove, and what they do not
 
-`python3 -m pytest tests -q`: 39 tests, about a minute, no data, no GPU.
+`python3 -m pytest tests -q`: 43 tests, about a minute, no data, no GPU.
 
 Proved: the model is the backbone bit for bit at epoch 0; the evidence separates an exact repeat from a near repeat
 from an ordinary window; nothing reads the future; the shipped configuration learns where the repetition is without
