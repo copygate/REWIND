@@ -65,10 +65,11 @@ our reading against theirs has the citation for each piece in the module that im
 ## Identifiers, and why the state dict keys changed
 
 Every identifier in this repository was rewritten to a name that states what it is (the full table is
-`docs/RENAME.md`). It was a rename and nothing else: `tests/test_rename_preserves_structure.py` parses every file,
-replaces every identifier with one placeholder and compares the result with `tests/rename_structure_before.json`,
-which holds the tree as it was before the rewrite. Operators, constants, defaults, argument order, docstrings and
-the structure of every statement are identical; only names moved.
+`docs/RENAME.md`). It was a rename and nothing else: `tests/test_rename_preserves_structure.py` reads the tree before
+the rewrite and the tree after it straight out of git (`011a75c^` and `011a75c`), parses every file present on both
+sides, replaces every identifier with one placeholder and compares the two. Operators, constants, defaults, argument
+order, docstrings and the structure of every statement are identical; only names moved. Because the "before" side is
+history rather than a checked-in file, the proof cannot be satisfied by editing a baseline.
 
 Two consequences worth stating rather than discovering:
 

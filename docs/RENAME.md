@@ -3,9 +3,11 @@
 Every name in this repository states what it is. This file records the mapping, what was deliberately not renamed,
 and the four places where a *string* spells an attribute name and had to move with it.
 
-The rename was mechanical: `tests/test_rename_preserves_structure.py` proves that the parsed tree of every file is
-identical to `tests/rename_structure_before.json` once every identifier is replaced by one placeholder. Nothing but
-names changed: no default, no constant, no argument order, no expression, no docstring.
+The rename was mechanical, and the proof is anchored to the commit rather than to the working tree:
+`tests/test_rename_preserves_structure.py` reads both trees out of git — `011a75c^` and `011a75c` — and checks that the
+parsed tree of every file present on both sides is identical once every identifier is replaced by one placeholder. It
+therefore proves what that commit did, and it does not freeze later edits. Nothing but names changed: no default, no
+constant, no argument order, no expression, no docstring.
 
 ## What was kept, and why
 
