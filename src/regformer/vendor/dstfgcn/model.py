@@ -1,0 +1,185 @@
+"""The full architecture: our implementation of Section 4 of Pan et al., Neural Networks 201 (2026) 108989.
+
+Structure, following Fig. 2 and Section 4.1:
+
+  input projection to d channels
+  L layers, each holding an independent block and a sharing block; the sharing block's parameters are the same
+  in every layer. Each block is a Temporal Learning Block (Section 4.2: a causal TCN and that layer's own
+  per-timestamp temporal graph convolution), a Spatial Learning Block (Section 4.3: diffusion over the physical
+  topology, then the input-dependent dynamic graph) and a Linear Transformation Block (Section 4.4) applied to
+  the block's input. The block's three outputs are spliced to 3d and fused back to d, batch-normalised, and
+  added to the layer input as a residual.
+  The L layer outputs are spliced to L*d, convolved twice, and projected to the forecast horizon, which is the
+  skip-connection head of Fig. 2.
+
+Where the paper is silent, this docstring says so at the point of silence and the choice matches the released
+configuration rather than inventing one.
+"""
+from dataclasses import dataclass
+
+import torch
+from torch import nn
+
+from .layers import (DiffusionGraphConv, DynamicGraphConv, LinearBlock, TemporalConv,
+                     TemporalGraph, TemporalGraphConv)
+
+
+@dataclass
+class BackboneConfig:
+    n_nodes: int
+    seq_x: int = 12
+    horizon: int = 12
+    # The paper's input is the flow channel alone. Extra channels are how the lag experiments enter the same
+    # backbone: a day-lag window and a week-lag window are concatenated on the input axis rather than fused
+    # anywhere inside, so the only parameters the change costs are the input projection's extra rows.
+    in_channels: int = 1
+    channels: int = 48
+    layers: int = 6
+    # Section 4.2.2: "Nt is a hyperparameter and is typically set to 288 (one day) or 2016 (one week)".
+    # The paper does not fix one for PeMS08; the released configuration uses a week and so does this default.
+    n_slots: int = 2016
+    # The paper does not give the Tucker rank. The released configuration sets temporal_dim [10, 10, 4, 4],
+    # i.e. H=10, L=10, J=4, K=4, so that is what this default matches.
+    rank: tuple = (10, 10, 4, 4)
+    # Eq. 6 sums over k = 0..K diffusion orders. The released implementation builds a single step
+    # (K = 1); this default was 2, which made every arm built from the default a two-hop model that is not
+    # the architecture the paper reports. Fixed here and pinned by a test.
+    diffusion_orders: int = 1
+    embed_dim: int = 10
+    kernel_size: int = 2              # the released implementation uses kernel 2; the paper does not fix it
+    dropout: float = 0.2
+
+
+class DSTFBlock(nn.Module):
+    """One block: temporal, spatial, linear, spliced and fused. Eq. 5, 6, 10, 11; Sections 4.2-4.4."""
+
+    def __init__(self, cfg: BackboneConfig):
+        super().__init__()
+        self.tcn = TemporalConv(cfg.channels, kernel_size=cfg.kernel_size)
+        self.temporal_graph = TemporalGraph(cfg.n_nodes, cfg.seq_x, n_slots=cfg.n_slots, rank=cfg.rank)
+        self.temporal_conv = TemporalGraphConv()
+        self.diffusion = DiffusionGraphConv(orders=cfg.diffusion_orders)
+        self.dynamic = DynamicGraphConv(cfg.channels, embed_dim=cfg.embed_dim)
+        self.linear = LinearBlock(cfg.channels)
+        self.drop = nn.Dropout(cfg.dropout)
+
+    def forward(self, x, slot, adjacency, trust=None):
+        """x: (B, N, T, d); slot: (B,); adjacency: (N, N); trust: (B, N) or None -> (B, N, T, d).
+
+        `trust` is the per-sample, per-node confidence the provenance arm threads through both graphs. None is the
+        released path, unchanged.
+        """
+        B, N, T, d = x.shape
+        # Fig. 2 puts the three branches in parallel off the layer input: the conv pair plus temporal graph, the
+        # diffusion, and the dynamic graph all read x. They are not chained through the TCN output. The dynamic
+        # graph then builds its embedding and its pooling from the diffused tensor, as the released spatial block
+        # does: dif_cov first, then the graph generator on dif_cov's output.
+        h = self.tcn(x.reshape(B * N, T, d).transpose(1, 2)).transpose(1, 2).reshape(B, N, T, d)
+        z_tem = self.temporal_conv(h, self.temporal_graph(slot))           # Eq. 5, this block's own graph
+        z_dif = self.diffusion(x, adjacency, trust=trust)                  # Eq. 6, on the layer input
+        z_spa = self.dynamic(x, z_dif, trust=trust)                        # Eqs. 7-10, on the layer input
+        z_lin = self.linear(x)                                             # Eq. 11, on the block's input
+        # The block returns its three branches spliced to 3d and does not fuse them: the released model fuses
+        # the shared block's 3d and the independent block's 3d together, 288 -> 48, once per layer.
+        return torch.cat([z_tem, self.drop(z_spa), z_lin], dim=-1)         # (B, N, T, 3d)
+
+
+class DSTFGCN(nn.Module):
+    """The forecaster backbone.
+
+    forward(x, slot, adjacency) with x (B, T, N) -> (B, H, N). `slot` is the periodic time slot of each window
+    (the paper's phi(t)) and `adjacency` the road topology (N, N); both are required. The model does no scaling
+    of its own: it takes and returns whatever units it is given, and z-scoring is the harness's job (the paper
+    normalises by z-score in Section 5.1, before the model).
+    """
+
+    def __init__(self, cfg: BackboneConfig):
+        super().__init__()
+        self.cfg = cfg
+        self.input_proj = nn.Linear(cfg.in_channels, cfg.channels)
+        self.independent = nn.ModuleList(DSTFBlock(cfg) for _ in range(cfg.layers))
+        self.shared = DSTFBlock(cfg)                     # one instance, reused in every layer (Section 4.5)
+        # One fusion and one normalisation per layer: the layer splices six d-wide tensors (three branches from
+        # each of the two blocks) and fuses 6d -> d. The released model carries a per-layer 1x1 residual
+        # convolution as well; it is never applied in the released forward pass, but it is part of that model's
+        # parameter count, so it is here, unused, and marked as such rather than quietly dropped.
+        self.result_fuse = nn.ModuleList(nn.Conv1d(6 * cfg.channels, cfg.channels, kernel_size=1)
+                                         for _ in range(cfg.layers))
+        self.residual_convs = nn.ModuleList(nn.Conv1d(cfg.channels, cfg.channels, kernel_size=1)
+                                            for _ in range(cfg.layers))
+        self.layer_norms = nn.ModuleList(nn.BatchNorm1d(cfg.channels) for _ in range(cfg.layers))
+        # Fig. 2: a skip connection from every layer, then two convolutions, then the output projection, which
+        # flattens all T steps into T*d channels and maps them to the horizon.
+        # The released implementation widens every layer's skip to horizon*channels before summing, then maps
+        # that back to d, then flattens T*d steps into the output projection. Ours did d -> d per layer and two
+        # d -> d convolutions, which carries about a twelfth of the skip capacity. The paper's Fig. 2 draws a
+        # skip connection and two convolutions without giving their widths.
+        # skip_channels is hidden*8 in the released engine (384 at 48 channels), not horizon*channels; 576 is
+        # the flattened channels-by-steps tensor that feeds the output projection, one stage later.
+        self.skip_channels = 8 * cfg.channels
+        self.skip_proj = nn.ModuleList(nn.Conv1d(cfg.channels, self.skip_channels, kernel_size=1)
+                                       for _ in range(cfg.layers))
+        self.head_conv1 = nn.Conv1d(self.skip_channels, cfg.channels, kernel_size=1)
+        self.head = nn.Linear(cfg.seq_x * cfg.channels, cfg.horizon)
+
+    def forward(self, x, slot, adjacency, trust=None):
+        """x: (B, T, N) for one input channel, or (B, T, N, C); trust: (B, N) or None. Returns (B, H, N)."""
+        if adjacency is None:
+            raise ValueError("DSTFGCN needs the road topology; pass adjacency=(N, N)")
+        if x.dim() == 3:
+            if self.cfg.in_channels != 1:
+                raise ValueError(f"this model expects {self.cfg.in_channels} input channels; got a 3d tensor")
+            x = x.unsqueeze(-1)
+        B, T, N, C = x.shape
+        if C != self.cfg.in_channels:
+            raise ValueError(f"expected {self.cfg.in_channels} input channels, got {C}")
+        d = self.cfg.channels
+        h = self.input_proj(x.transpose(1, 2))                             # (B, N, T, d)
+        skips = []
+        for layer, block in enumerate(self.independent):
+            h_ind = block(h, slot, adjacency, trust=trust)                 # (B, N, T, 3d)
+            h_sha = self.shared(h, slot, adjacency, trust=trust)           # same parameters in every layer
+            spliced = torch.cat([h_sha, h_ind], dim=-1).reshape(B * N, T, 6 * d).transpose(1, 2)
+            fused = self.result_fuse[layer](torch.relu(spliced)).transpose(1, 2).reshape(B, N, T, d)
+            h = self.layer_norms[layer]((h + fused).reshape(B * N, T, d).transpose(1, 2))
+            h = h.transpose(1, 2).reshape(B, N, T, d)
+            skips.append(h)
+        combined = None
+        for layer_out, proj in zip(skips, self.skip_proj):
+            skip = proj(layer_out.reshape(B * N, T, d).transpose(1, 2))
+            combined = skip if combined is None else combined + skip
+        out = torch.relu(self.head_conv1(torch.relu(combined)))            # (B*N, d, T)
+        flat = out.transpose(1, 2).reshape(B * N, T * d)                   # all T steps, T*d channels
+        return self.head(flat).reshape(B, N, self.cfg.horizon).permute(0, 2, 1)   # (B, H, N)
+
+    def features(self, x, slot, adjacency, trust=None):
+        """The per-position features the head reads: (B, N, T, d), one vector per sensor and past position.
+
+        `forward` is this, then the head. Exposed so an arm that replaces the head with its own read can use the same
+        trunk and the same per-position features without touching the released path.
+        """
+        if adjacency is None:
+            raise ValueError("DSTFGCN needs the road topology; pass adjacency=(N, N)")
+        if x.dim() == 3:
+            x = x.unsqueeze(-1)
+        B, T, N, C = x.shape
+        d = self.cfg.channels
+        h = self.input_proj(x.transpose(1, 2))                             # (B, N, T, d)
+        skips = []
+        for layer, block in enumerate(self.independent):
+            h_ind = block(h, slot, adjacency, trust=trust)
+            h_sha = self.shared(h, slot, adjacency, trust=trust)
+            spliced = torch.cat([h_sha, h_ind], dim=-1).reshape(B * N, T, 6 * d).transpose(1, 2)
+            fused = self.result_fuse[layer](torch.relu(spliced)).transpose(1, 2).reshape(B, N, T, d)
+            h = self.layer_norms[layer]((h + fused).reshape(B * N, T, d).transpose(1, 2))
+            h = h.transpose(1, 2).reshape(B, N, T, d)
+            skips.append(h)
+        combined = None
+        for layer_out, proj in zip(skips, self.skip_proj):
+            skip = proj(layer_out.reshape(B * N, T, d).transpose(1, 2))
+            combined = skip if combined is None else combined + skip
+        out = torch.relu(self.head_conv1(torch.relu(combined)))            # (B*N, d, T)
+        return out.transpose(1, 2).reshape(B, N, T, d)                     # (B, N, T, d)
+
+    def parameter_count(self):
+        return sum(p.numel() for p in self.parameters())
