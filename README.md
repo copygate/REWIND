@@ -8,8 +8,8 @@ This repository contains the implementation of REWIND, a traffic flow forecaster
 observation one week earlier (2016 five-minute steps, strictly before the forecast origin) beats its own forecast. The
 backbone is a reimplementation of the published DSTFGCN architecture, described in `docs/PROVENANCE.md`; the model adds
 a small learned gate at its output and trains it jointly with the backbone. **No result exists yet:** nothing here has
-been trained on a real dataset, and no MAE from a real dataset appears anywhere in this repository. The only numbers in
-it are the synthetic fixture's, in section 5 of `docs/DESIGN.md`, and they say nothing about PeMS. "What the numbers
+been trained on a real dataset, and no MAE from a real dataset appears anywhere in this repository. The only MAE in
+it is the synthetic fixture's, in section 5 of `docs/DESIGN.md`, and they say nothing about PeMS. "What the numbers
 will and will not mean" below says what would count as one.
 
 ## Environment
@@ -144,7 +144,7 @@ root; the configs' paths are relative to it.
 python -m pytest tests -q
 ```
 
-Nineteen tests, about a minute on one CPU core, with no data and no GPU. Two of them are the chain rather than the
+39 tests, about a minute on one CPU core, with no data and no GPU. Two of them are the chain rather than the
 parts: `tests/test_end_to_end.py` runs the four entry points as a user runs them, from a directory outside the
 repository, and checks every artefact and the verdict at the end. The suite covers identity at epoch 0
 (the arm is the backbone bit for bit while the gate is shut), the evidence, causality (nothing at or after the origin is
@@ -219,7 +219,7 @@ to be evidence:
 python scripts/provenance_check.py --fetch
 ```
 
-It exits 1, and the run of 31 December 2026 reports **21 shared lines out of the 638 normalised lines upstream** (2,282
+It exits 1, and the run of 31 December 2026 reports **21 shared lines out of the 638 normalised lines upstream** (2,903
 lines here). Eleven of the 21 are on the script's open whitelist of library and framework boilerplate: `import numpy as
 np`, `loss.backward()`, `if __name__ == "__main__":` and the like. The other ten are the findings it names:
 `class DSTFGCN(nn.Module):`, `def forward(self, x):`, `with torch.no_grad():`, `from pathlib import Path`,

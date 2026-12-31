@@ -186,7 +186,7 @@ metrics. An arm that declares none of the new batch flags gets exactly the batch
 
 ## 7. What the tests prove, and what they do not
 
-`python3 -m pytest tests -q`: fifteen tests, about half a minute, no data, no GPU.
+`python3 -m pytest tests -q`: 39 tests, about a minute, no data, no GPU.
 
 Proved: the model is the backbone bit for bit at epoch 0; the evidence separates an exact repeat from a near repeat
 from an ordinary window; nothing reads the future; the shipped configuration learns where the repetition is without
@@ -204,6 +204,19 @@ puts an epoch at 170 nodes at roughly 3.5–4 minutes. That gives about four hou
 eight for the base-plus-REWIND pair, eleven to twelve with the blind control, and about eighteen to twenty hours per
 arm at the released 300-epoch protocol. These are estimates; the training loop prints the measured time per epoch, and
 the first epoch is the number to trust.
+
+**What the whole protocol costs, and what that means for a quota.** The falsifier needs four arms, and a result needs
+three seeds of each: twelve runs. At the eighteen to twenty hours an arm takes here, that is **216 to 240 GPU-hours**,
+which is five to six weeks at thirty GPU-hours a week. That is the number to look at before choosing a design, because
+it decides whether a question is affordable at all: a design whose answer costs six weeks has to be worth six weeks,
+and the sixty-epoch pair in section 9 exists so that the first answer costs two runs rather than twelve.
+
+Two numbers in this section disagree and the disagreement is not resolved here. The 6.65 minutes per epoch above is
+from a companion run whose configuration this document does not record; the project's dated December log records
+348.2 minutes for a 300-epoch PeMS04 run, which is **69.6 seconds per epoch**, a factor of 5.7 apart. Both are quoted
+as measurements, both cannot price the same protocol, and until the slower one is identified with its configuration
+the honest reading is that this section is an upper bound. The first real run's `history.jsonl` settles it, which is
+why every run records its own seconds per epoch.
 
 ## 9. The run plan
 

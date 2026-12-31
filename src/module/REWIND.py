@@ -20,7 +20,7 @@ so (a) the backbone's forecast is trained knowing where substitution will happen
 against the same objective the model is scored on. At initialisation the gate is exactly shut (weight exactly 0),
 so the arm is the backbone bit for bit and every later difference is the mechanism's.
 
-The falsifier this arm exists to answer (written before the arm, in `docs/repeat-gate-design.md`): on the cells
+The falsifier this arm exists to answer (written before the arm, in section 2 of `docs/DESIGN.md`): on the cells
 where the exact-match rule does NOT fire, the arm must beat the backbone it was trained with, with a paired
 day-block interval excluding zero, and on the cells where the rule does fire it must not be worse than the rule.
 
