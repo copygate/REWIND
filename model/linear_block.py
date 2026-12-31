@@ -1,8 +1,7 @@
 """The linear transformation block, Section 4.4.
 
-Taken verbatim from the measurement repository's r2 tree, which is the tree the parity run executes, and split into
-this repository's layout; the classes are unchanged apart from the two fidelity corrections recorded in
-docs/PROVENANCE.md.
+Taken from our framework repository's backbone at commit 3a1acca307a1c54913212feeb6be75c1758e4f09 and split into this
+repository's layout; the classes are unchanged apart from the two fidelity corrections in docs/PROVENANCE.md.
 """
 import math
 
@@ -19,3 +18,4 @@ class LinearBlock(nn.Module):
 
     def forward(self, x):
         return self.fc(x)
+

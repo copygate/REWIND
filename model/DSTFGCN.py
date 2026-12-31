@@ -49,6 +49,11 @@ class BackboneConfig:
     embed_dim: int = 10
     kernel_size: int = 2              # the released implementation uses kernel 2; the paper does not fix it
     dropout: float = 0.2
+    # Which tensor the dynamic graph generator reads. "diffused" is the released operator, which builds U and the
+    # pooling on the diffusion output; "input" is the paper's Eq. 7 and Fig. 2, which read U from the block input
+    # and pool S from the diffusion. Every number before 28 December used "diffused"; the default stays there so no
+    # existing run silently changes meaning, and a run that wants the paper's operator names it.
+    graph_generator_input: str = "diffused"
 
 
 class DSTFBlock(nn.Module):
@@ -60,7 +65,8 @@ class DSTFBlock(nn.Module):
         self.temporal_graph = TemporalGraph(cfg.n_nodes, cfg.seq_x, n_slots=cfg.n_slots, rank=cfg.rank)
         self.temporal_conv = TemporalGraphConv()
         self.diffusion = DiffusionGraphConv(orders=cfg.diffusion_orders)
-        self.dynamic = DynamicGraphConv(cfg.channels, embed_dim=cfg.embed_dim)
+        self.dynamic = DynamicGraphConv(cfg.channels, embed_dim=cfg.embed_dim,
+                                       generator_input=cfg.graph_generator_input)
         self.linear = LinearBlock(cfg.channels)
         self.drop = nn.Dropout(cfg.dropout)
 
@@ -82,8 +88,7 @@ class DSTFBlock(nn.Module):
         z_lin = self.linear(x)                                             # Eq. 11, on the block's input
         # The block returns its three branches spliced to 3d and does not fuse them: the released model fuses
         # the shared block's 3d and the independent block's 3d together, 288 -> 48, once per layer.
-        # Fidelity correction, 31 December 2026: dropout on the temporal branch as well, which the release does
-        # and this file did not.
+        # Fidelity correction, 31 December 2026: dropout on the temporal branch as well, which the release does.
         return torch.cat([self.drop(z_tem), self.drop(z_spa), z_lin], dim=-1)         # (B, N, T, 3d)
 
 
@@ -108,7 +113,15 @@ class DSTFGCN(nn.Module):
         # parameter count, so it is here, unused, and marked as such rather than quietly dropped.
         self.result_fuse = nn.ModuleList(nn.Conv1d(6 * cfg.channels, cfg.channels, kernel_size=1)
                                          for _ in range(cfg.layers))
-        self.residual_convs = nn.ModuleList(nn.Conv1d(cfg.channels, cfg.channels, kernel_size=1)
+        # `residual_convs` is registered because the released model registers it: one Conv2d(hid, hid, (1, 1)) per layer
+        # (model/DSTFGCN.py:25,37-39), never referenced by the forward pass at 64-88, whose residual is the identity at
+        # line 74. It contributes no output and no gradient. It is here so this model's parameter count is the release's:
+        # 486,286 at 170 nodes against 472,174 without it, layers * channels * (channels + 1) = 14,112 at 48 and 6.
+        # Deleted on 31 December 2026 and restored the same day by decision: a reproduction whose count is short by
+        # 14,112 is not the released model, and "their count includes tensors that do no work" is a claim for the paper,
+        # not a number to ship in the artefact. Nothing in the forward pass changes, and tests/test_arm_contract.py
+        # hooks these modules and asserts a forward pass never calls them.
+        self.residual_convs = nn.ModuleList(nn.Conv2d(cfg.channels, cfg.channels, kernel_size=(1, 1))
                                             for _ in range(cfg.layers))
         self.layer_norms = nn.ModuleList(nn.BatchNorm1d(cfg.channels) for _ in range(cfg.layers))
         # Fig. 2: a skip connection from every layer, then two convolutions, then the output projection, which

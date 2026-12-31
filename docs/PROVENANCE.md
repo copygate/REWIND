@@ -8,40 +8,38 @@ numpy or this repository, and it fails if a `vendor` directory ever reappears.
 
 ## Where it came from
 
-Taken verbatim from the measurement framework's **r2 tree**, which is the tree the parity run executes, and split into
-this repository's layout (`model/DSTFGCN.py`, `temporal_block.py`, `spatial_block.py`, `linear_block.py`). The classes
-are unchanged apart from the two corrections below, so the geometry is the one the run measures: **486,286 parameters**
-at PeMS08 (48 channels, 6 layers, 170 nodes).
+Taken from our framework repository's own implementation at commit
+`3a1acca307a1c54913212feeb6be75c1758e4f09` and split into this repository's layout (`model/DSTFGCN.py`,
+`temporal_block.py`, `spatial_block.py`, `linear_block.py`). The classes are unchanged apart from the two corrections
+below. **486,286 parameters** at PeMS08 (48 channels, 6 layers, 170 nodes).
 
-Publishing the files that ran, rather than a second implementation that agrees with them at the defaults, is
-deliberate: "inert at the defaults" is a claim a reader cannot check, and publishing the exact code removes the claim
-instead of defending it.
+## The two backbones are one implementation, and that is proven rather than inspected
+
+The framework repository holds two exports of the same implementation — the r2 tree, which the parity run executes, and
+`cg2/baseline` at `3a1acca`, which is what this repository carries. They were ported into each other in a single
+process, and the result:
+
+* **486,286 parameters in both**, and the `state_dict` key sets are identical: nothing on one side only;
+* six keys differ in shape, all of them `residual_convs.N.weight` — `Conv1d` against `Conv2d` on the unused module the
+  release registers and never applies, with the same element count;
+* after reshaping those six, `load_state_dict(strict=True)` matches every key and the two models produce
+  **bit-identical outputs** on 24 real PeMS08 windows at two different slot sets (`torch.equal` true);
+* and the three places where a clean port could still hide a difference agree: `init_std`, dropout placement, and the
+  pooling order.
+
+So the two differ by additions only, and the additions are inert at their defaults. The published tree carries the one
+that also carries the config switch, because a reader who wants the paper's Eq. 7 reading should be able to ask for it;
+nothing in the default path depends on that switch.
 
 ## The two fidelity corrections, made before any run
 
 Both correct our code towards the released implementation. They are ours, they are stated as corrections, and they are
-the only places where `model/` differs from the r2 tree.
+the only places where `model/` differs from the commit above.
 
 | where | before | after | why |
 | --- | --- | --- | --- |
-| `TemporalGraph.__init__` | `init_std=0.5` | `init_std=1.0` | the released implementation initialises the temporal graph's factors at 1.0; matching the release is the point of this backbone. The class docstring keeps its measurement of what 1.0 costs at initialisation (the adjacency saturates), because a correction should carry its price |
+| `TemporalGraph.__init__` | `init_std=0.5` | `init_std=1.0` | the released implementation initialises the temporal graph's factors at 1.0, and matching the release is the point of this backbone. The class docstring keeps its measurement of what 1.0 costs at initialisation, because a correction should carry its price |
 | `DSTFBlock.forward` | dropout on the spatial branch only | dropout on the temporal branch too | the release applies it to both |
-
-## Why a second copy exists, and why it is not the one here
-
-The framework repository also holds `cg2/baseline`, an export of the same implementation taken at
-`3a1acca307a1c54913212feeb6be75c1758e4f09`. The two differ in four places, all inert at their defaults, and the next
-person to find both should not think one is stale:
-
-1. `cg2` adds a config field `graph_generator_input`, default `"diffused"`, selecting whether the dynamic graph
-   generator reads the diffusion output (the released operator, which is what this tree does unconditionally) or the
-   block input (the paper's Eq. 7). At the default the forward pass is the same computation.
-2. `DynamicGraphConv.attention` there takes an `x=None` argument, used only by the `"input"` branch.
-3. `residual_convs` is `Conv2d` there and `Conv1d` here: dead tensors either way, never called in the forward pass, the
-   same parameter count (c*(c+1) per layer, 14,112 at 48 channels and 6 layers).
-4. A docstring path.
-
-Same classes, same shapes, same arithmetic at the defaults. This tree is the r2 one because the run is the r2 one.
 
 ## What was deliberately not taken
 
@@ -51,8 +49,12 @@ repository does not use it: our scaler is the released convention, fitted on the
 would put a 0.338 shift in the mean exactly where nobody would look for it.
 
 Its `tests/test_weight_port.py` is not here either: it loads a released checkpoint to test weight compatibility, and we
-ship no released checkpoint. If weight-portability becomes a claim of ours, it needs the checkpoint as a fixture with
-its licence settled, which is a decision rather than a copy.
+ship no released checkpoint. The port result above is the part of that test worth keeping, and it is recorded here as a
+measurement rather than shipped as a test that cannot run.
+
+Its training path is not here either — including the `released` and `ours` presets, whose `ours` is the small
+configuration a development run used. This repository has one configuration per dataset in `config/`, at the released
+numbers, and no preset that could quietly stand in for them.
 
 ## The architecture stands on published work, and it is named
 
