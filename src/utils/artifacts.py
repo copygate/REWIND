@@ -73,6 +73,26 @@ def hardware():
     return out
 
 
+def cuda_rng_state():
+    """The CUDA generators' state, or None on a machine without a GPU.
+
+    `torch.get_rng_state()` is the CPU generator only. A checkpoint that restores the CPU state and not the CUDA one
+    resumes a GPU run with a fresh CUDA generator, so the dropout masks after the resume are not the ones the
+    uninterrupted run would have drawn: the resumed run is a different run, and the difference is invisible because
+    nothing in the log says so. It matters here because the durability rule is "a cut costs one epoch", and the
+    2 January plan puts two runs in each twelve-hour session precisely so that a cut is survivable.
+    """
+    return torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
+
+
+def restore_cuda_rng_state(state):
+    """Put the CUDA generators back where the checkpoint left them. True when it restored something."""
+    if state is None or not torch.cuda.is_available():
+        return False
+    torch.cuda.set_rng_state_all(state)
+    return True
+
+
 def allocate_run_dir(base_directory, run_id: str) -> Path:
     """A run directory that cannot overwrite an earlier run.
 

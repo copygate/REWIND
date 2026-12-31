@@ -18,7 +18,7 @@ import numpy as np
 import torch
 
 from utils import util
-from utils.artifacts import RunArtifacts, allocate_run_dir
+from utils.artifacts import RunArtifacts, allocate_run_dir, cuda_rng_state, restore_cuda_rng_state
 from utils.engine import ARMS, build_model, Trainer
 
 
@@ -165,6 +165,9 @@ def main(argv=None):
         engine.scheduler.load_state_dict(checkpoint["sched"]); start = int(checkpoint["epoch"]) + 1
         best, best_epoch, best_state, history = checkpoint["best"], checkpoint["best_epoch"], checkpoint["best_state"], checkpoint["history"]
         np.random.set_state(checkpoint["np_rng"]); torch.set_rng_state(checkpoint["torch_rng"])
+        # the CPU generators are not the whole RNG: a GPU run also draws dropout masks from the CUDA generators, and
+        # restoring only the CPU state makes a resumed run a different run with nothing in the log to say so
+        restore_cuda_rng_state(checkpoint.get("cuda_rng"))
         print(f"resumed at epoch {start} of {config['max_epoch']} (best val {best:.4f})", flush=True)
 
     for epoch in range(start, config["max_epoch"]):
@@ -196,7 +199,8 @@ def main(argv=None):
         torch.save({"model": model.state_dict(), "opt": engine.optimizer.state_dict(),
                     "sched": engine.scheduler.state_dict(), "epoch": epoch, "best": best, "best_epoch": best_epoch,
                     "best_state": best_state, "history": history, "np_rng": np.random.get_state(),
-                    "torch_rng": torch.get_rng_state(), "config": {k: v for k, v in config.items()
+                    "torch_rng": torch.get_rng_state(), "cuda_rng": cuda_rng_state(),
+                    "config": {k: v for k, v in config.items()
                                                                    if not k.startswith("_")}}, last_checkpoint_path)
 
     final_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
