@@ -23,29 +23,19 @@ pip install -r requirements.txt
 
 ## Dataset
 
-No dataset is shipped here. The released arrays are not ours to redistribute, so this repository says where to get
-them and what they must look like instead.
+All four PeMS benchmarks ship in `data/` with their adjacency graphs: PEMS03, PEMS04, PEMS07 and PEMS08, 110 MiB in
+total, the largest file 43.7 MB. Nothing has to be downloaded to run this repository, and no account anywhere is
+needed to check the bytes:
 
-Step 1: download the released PeMS arrays. The copy this code reads is the one the DSTFGCN authors publish on
-[Baidu Yun](https://pan.baidu.com/s/17Gx55aVhqMpAePet4g0tkg?pwd=gfwy) (access code `gfwy`); the same arrays ship with
-ASTGCN and with most of the PeMS literature.
-
-Step 2: put each dataset's array, and the adjacency the config names, in these two places:
-
-```
-data/PEMS08/PEMS08.npz    key `data`, float, shape (steps, nodes, channels), channel 0 the five-minute flow
-                          PEMS08: (17856, 170, 3). A zero is a missing measurement, not a flow of zero.
-data/graph/adj_O8.pkl     a pickle of a three-item list whose third item is the (nodes, nodes) adjacency
-                          PEMS08: (170, 170), float32, symmetric, binary, 548 non-zero entries
+```bash
+python data/download.py            # every file against data/SHA256SUMS; exit 0 means intact
 ```
 
-The two other configs follow the same pattern: `data/PEMS03/PEMS03.npz` (358 nodes, one channel) with
-`data/graph/adj_O3.pkl` (1092 non-zero entries), and `data/PEMS04/PEMS04.npz` (307 nodes) with `data/graph/adj_O4.pkl`
-(680). The adjacency is the connectivity graph built from the released `<dataset>.csv` distance file, whose rows are
-`from,to,cost`: an edge becomes 1 in both directions, and the diagonal stays 0. `pre_process_data.py` reads the
-pickle, not the CSV, and prints the shape of the array it found, so a wrong file fails loudly rather than quietly.
+`data/README.md` gives each file's source, shape, digest and licence. In short: the arrays are Caltrans PeMS
+measurements, not ours, redistributed here for reproducibility only; the graph pickles are the ones released with the
+published repository this code reimplements. The code is MIT, the data is not ours to license.
 
-Step 3: run `pre_process_data.py` to obtain the three split files the model reads:
+Then build the three split files the model reads, one dataset at a time:
 
 ```bash
 python pre_process_data.py --dataset PEMS08 --config config/PEMS08.json
@@ -54,7 +44,18 @@ python pre_process_data.py --dataset PEMS08 --config config/PEMS08.json
 It writes `data/PEMS08/{train,val,test}.npz` with `x`, `y` and `index`, where `index` is the first target step of each
 window. The splits are chronological and share no target step. `index` is our one addition to the published split
 format: a window that cannot be placed on the series cannot be given a time slot or a week-earlier value. The script
-also writes `scaler.json`, the training mean and standard deviation the model standardises its input with.
+also writes `scaler.json`, the training mean and standard deviation the model standardises its input with. The split
+files are derived and ignored by git.
+
+| dataset | steps | sensors | channels | train / val / test windows |
+|---|---|---|---|---|
+| PEMS03 | 26,208 | 358 | 1 | 15,701 / 5,219 / 5,219 |
+| PEMS04 | 16,992 | 307 | 3 | 10,172 / 3,375 / 3,376 |
+| PEMS07 | 28,224 | 883 | 1 | 16,911 / 5,622 / 5,622 |
+| PEMS08 | 17,856 | 170 | 3 | 10,690 / 3,548 / 3,549 |
+
+`config/` carries one config per dataset. A zero is a missing measurement, not a flow of zero: zeros are fed as they
+are and excluded from the loss and from every metric.
 
 ## Train command
 
@@ -190,5 +191,6 @@ note = {The paper behind this model is not yet published; cite this entry in the
 
 The architecture is cited; the code is not copied. There is no vendored copy of the authors' release in this
 repository, and none of it is imported or called: `model/` is our implementation, written from the paper's method
-section, and `docs/PROVENANCE.md` records what that means. Our code is MIT (`LICENSE`); the data is not ours and is
-not redistributed here.
+section, and `docs/PROVENANCE.md` records what that means. Our code is MIT (`LICENSE`), and that licence does not
+reach the data: the data is Caltrans PeMS, not ours, shipped in `data/` for reproducibility only, and
+`data/README.md` pins the source, the digest and the terms of every file in it.

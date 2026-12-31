@@ -31,6 +31,10 @@ BASELINE = Path(__file__).with_name("rename_structure_before.json")
 # file added later belongs in this set, with the reason; the test still fails on a file that disappeared.
 SKIP = {"tests/test_rename_preserves_structure.py", "scripts/provenance_check.py"}
 
+# Added by a later commit, not by the rename. Named one by one, with the commit that added it, so the
+# file-set check keeps catching anything the rename itself might have added or dropped.
+ADDED_AFTER_THE_RENAME = {"data/download.py"}          # the data commit: the array fetcher and checker
+
 # both spellings normalise to the same placeholder: the string is a name, not data
 STRING_ATTR_NAMES = {
     "cfg": "config",
@@ -84,7 +88,7 @@ def files_now():
 def test_the_file_set_is_the_one_that_was_renamed():
     baseline = json.loads(BASELINE.read_text())
     missing = sorted(set(baseline) - files_now())
-    added = sorted(files_now() - set(baseline))
+    added = sorted(files_now() - set(baseline) - ADDED_AFTER_THE_RENAME)
     print(f"[rename] files in the baseline {len(baseline)}, now {len(files_now())}, missing {missing}, added {added}")
     assert not missing, f"these files disappeared in the rename: {missing}"
     assert not added, f"these files are new since the rename: {added}"

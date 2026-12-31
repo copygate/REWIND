@@ -2,9 +2,10 @@ __pycache__/
 *.pyc
 save/
 log/
-data/*/*.npz
-data/*/*.pkl
-data/graph/
 .pytest_cache/
 *.egg-info/
+# Derived by pre_process_data.py from the arrays in data/. Rebuilt, never committed.
+data/*/train.npz
+data/*/val.npz
+data/*/test.npz
 data/*/scaler.json
