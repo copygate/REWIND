@@ -12,6 +12,21 @@ exists.** The oracle test costs CPU only, reuses a base run we need anyway, and 
 this design describes. If the bound is below the falsifier's threshold, the mechanism is dead before it costs a GPU
 hour, and the honest answer to "does the calendar get anything wrong that the input could correct" is "not measurably".
 
+**The oracle is prepared and unrun.** `oracle_tilt.py` implements it: it takes a finished base run, wraps every
+temporal graph's `logits` without editing the backbone, sweeps a grid of (direction, strength) tilts over a split, and
+writes `oracle_tilt.json` with the gain, its paired day-block interval, the share of windows improved, the direction
+and strength each window chose, and a verdict against the 0.10 / 0.15 thresholds below. It refuses to run without a
+trained checkpoint and refuses any arm other than `base`, because an oracle over an untrained model measures the
+model's garbage rather than the calendar's blind spot. `tests/test_oracle_tilt.py` checks the harness and both refusals
+on the synthetic fixture. It has never been run on real data, and the numbers in that test are meaningless by
+construction.
+
+**The dependency, stated so nobody plans around it.** The oracle needs a trained base model at the released
+configuration, and **there is none**. The parity run is built and unstarted: Colab's GPU allowance is spent and
+Kaggle's logins are refused. That one run is the gate for three things at once — the baseline the paper needs, the
+gate's number, and this oracle. Until it exists, the oracle cannot produce a number, and this document's recommendation
+is a recommendation and not a finding.
+
 My prior, stated so it can be checked against the outcome: **I expect the oracle bound to be small, between 0.02 and
 0.10 MAE, and I expect the mechanism to fail the falsifier.** The reasons are in section 2 and they are evidence, not
 taste. If the oracle says otherwise, the design below is ready to build.
@@ -172,7 +187,21 @@ to stop. The screen's job is to kill, not to keep: 8 GPU hours to avoid 110.
 
 ---
 
-## 7. What I would need before building
+## 7. The negative result, written before the measurement
+
+If the oracle comes back below 0.10, this is the sentence the paper gets, and it is worth having written now:
+
+> The weekly slot graph is not measurably wrong in a way the input window can correct. A tilt of the temporal graph's
+> logits chosen per window with the target in hand — an upper bound on any learned tilt of that shape — recovers less
+> than a tenth of a MAE point on PeMS08, below what this study can distinguish from seed noise. We report this rather
+> than a mechanism: the calendar's limitation is real in principle and negligible in measurement.
+
+Status: **not yet measured.** The sentence is written, the script that would produce the number exists and is tested,
+and neither is a result. When the oracle runs, the sentence either stands with its number attached or is replaced by
+the build decision in section 4 — and the difference between those two outcomes is the difference between a paper that
+looked and a paper that asserted.
+
+## 8. What I would need before building
 
 1. A trained base model at the released configuration (the parity run).
 2. The oracle sweep, run and reported with its interval.
