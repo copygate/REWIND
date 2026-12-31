@@ -1,6 +1,6 @@
 """Train one arm and score it. The entry point, in the shape of the published repository's.
 
-    python3 train.py --config_path config/PEMS08.json --device cuda:0 --arm regformer
+    python3 train.py --config_path config/PEMS08.json --device cuda:0 --arm rewind
 
 Every arm goes through the same loop, the same splits, the same scaler, the same checkpoint rule and the same metrics.
 The run directory (under the config's `save`) holds its config, metadata, history, both checkpoints, both prediction
@@ -71,7 +71,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--config_path", type=str, default="config/PEMS08.json")
     ap.add_argument("--device", type=str, default="cpu")
-    ap.add_argument("--arm", type=str, default="regformer", choices=ARMS)
+    ap.add_argument("--arm", type=str, default="rewind", choices=ARMS)
     ap.add_argument("--epochs", type=int, default=None, help="override the config's max_epoch")
     ap.add_argument("--resume", default=None, help="a run directory holding checkpoints/last.pt; --epochs is the TOTAL")
     ap.add_argument("--smoke", action="store_true", help="a handful of windows, one epoch: wiring only")
@@ -84,7 +84,7 @@ def main(argv=None):
     if a.smoke:
         config["max_epoch"] = 1
         config["batch_size"] = 4
-        config["regformer_warmup"] = config["regformer_ramp"] = 0
+        config["rewind_warmup"] = config["rewind_ramp"] = 0
     torch.manual_seed(config["seed"]); np.random.seed(config["seed"])
 
     folder = config["data"]
@@ -140,20 +140,24 @@ def main(argv=None):
         if hasattr(model, "set_epoch"):
             model.set_epoch(epoch)
         order = np.random.permutation(train_idx_all)
+        started = time.time()
+        batch_losses = []
         for i in range(0, len(order), config["batch_size"]):
             idx = order[i:i + config["batch_size"]]
             x, y, slot, kw = util.batch_for(model, splits["train"], idx, raw, scaler, config)
-            eng.train(x, y, slot, **kw)
+            batch_losses.append(eng.train(x, y, slot, **kw)[0])
         eng.scheduler.step()
         val = score(model, splits["val"], raw, scaler, config, a.device, batch_size=config["batch_size"])
-        history.append((epoch, val["mae"]))
+        epoch_seconds = time.time() - started
+        history.append((epoch, float(np.mean(batch_losses)), val["mae"], epoch_seconds))
         gate = gate_line(model, splits["val"], raw, scaler, config)
         if gate:
             print(f"  gate: scale {gate.get('gate_scale', float('nan')):.2f} | mean |w| "
                   f"{gate.get('weight_abs_mean', float('nan')):.4f} | fires on {gate.get('fire_rate', 0.0) * 100:.1f}% "
                   f"of cells", flush=True)
-        print(f"epoch {epoch}: val MAE {val['mae']:.4f} | val RMSE {val['rmse']:.4f}", flush=True)
-        run.epoch(epoch, val["mae"], val["mae"])
+        print(f"epoch {epoch}: loss {np.mean(batch_losses):.4f} | val MAE {val['mae']:.4f} | "
+              f"val RMSE {val['rmse']:.4f} | {epoch_seconds:.1f}s", flush=True)
+        run.epoch(epoch, float(np.mean(batch_losses)), val["mae"], seconds=epoch_seconds)
         if val["mae"] < best - 1e-6:
             best, best_epoch = val["mae"], epoch
             best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}

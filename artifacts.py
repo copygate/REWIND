@@ -39,7 +39,7 @@ def sha256_file(path, chunk=1 << 20):
 
 def git_commit(repo=None):
     try:
-        return subprocess.run(["git", "-C", str(repo or Path(__file__).resolve().parents[3]), "rev-parse", "HEAD"],
+        return subprocess.run(["git", "-C", str(repo or Path(__file__).resolve().parent), "rev-parse", "HEAD"],
                               capture_output=True, text=True, check=True).stdout.strip()
     except Exception:
         return None
@@ -47,7 +47,7 @@ def git_commit(repo=None):
 
 def git_dirty(repo=None):
     try:
-        out = subprocess.run(["git", "-C", str(repo or Path(__file__).resolve().parents[3]), "status", "--porcelain"],
+        out = subprocess.run(["git", "-C", str(repo or Path(__file__).resolve().parent), "status", "--porcelain"],
                              capture_output=True, text=True, check=True).stdout.strip()
         return bool(out)
     except Exception:

@@ -172,14 +172,3 @@ class DynamicGraphConv(nn.Module):
         if not torch.isfinite(a_s).all():
             raise FloatingPointError("graph attention is not finite after the float32 product")
         return a_s.to(z_dif.dtype)
-
-
-class LinearBlock(nn.Module):
-    """Feature transformation of the block's input, Eq. 11: Z_lin = FC(X)."""
-
-    def __init__(self, channels):
-        super().__init__()
-        self.fc = nn.Linear(channels, channels)
-
-    def forward(self, x):
-        return self.fc(x)

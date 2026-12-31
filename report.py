@@ -1,14 +1,14 @@
-"""Score ReGFormer against the two things it has to beat, on the cells that decide it.
+"""Score REWIND against the two things it has to beat, on the cells that decide it.
 
-    python3 report.py --config_path config/PEMS08.json --arm-run save/regformer-s1-... --base-run save/base-s1-...
+    python3 report.py --config_path config/PEMS08.json --arm-run save/rewind-s1-... --base-run save/base-s1-...
 
 The question, fixed in docs/DESIGN.md before the model was built:
 
-  F1  On the scored test cells where the exact-match rule does NOT fire, is ReGFormer's MAE lower than the backbone's
+  F1  On the scored test cells where the exact-match rule does NOT fire, is REWIND's MAE lower than the backbone's
       (which is what the rule leaves there), with a paired day-block interval excluding zero?
-  F2  On the cells where the rule DOES fire, is ReGFormer not worse than the rule (interval's upper bound within
+  F2  On the cells where the rule DOES fire, is REWIND not worse than the rule (interval's upper bound within
       +0.05 MAE)?
-  F3  Does ReGFormer beat its capacity-matched blind control on the same F1 cells?
+  F3  Does REWIND beat its capacity-matched blind control on the same F1 cells?
   F4  Does F1 hold on the distinct sensors, not only on the duplicated columns?
 
 The rule is applied to the baseline run's own predictions here, so both sides of every comparison are on the same
@@ -31,28 +31,31 @@ RESULT_SEEDS = 3
 
 
 # ------------------------------------------------------------------ predictions from a finished run
-def load_run(run_dir, config, device="cpu", split="test"):
-    """Rebuild the arm from its config, load its best checkpoint, and score the split from the saved predictions."""
-    from train import load_split, score
+def load_run(run_dir, config):
+    """A finished run's saved predictions, and the config that produced them. Nothing is rebuilt.
+
+    The first version of this function rebuilt the arm from its checkpoint and scored it, and it was wrong in a way
+    nothing caught for a day: the gate's schedule (`_epoch`) is not in a state dict, so a rebuilt arm sat at epoch 0,
+    its weight was masked to zero by the warmup, and the report scored the bare backbone of a model trained with the
+    gate open. On the fixture that read 43.36 against the run's own 7.59, and it printed a verdict about the wrong
+    model. Reading `preds_best.npz` makes the report a function of an artefact rather than of a rebuild, which is also
+    what makes it checkable by someone who does not trust this code: `tests/test_report_matches_run.py` requires the
+    report's number to equal the run's own `metrics.json`.
+    """
     cfg = dict(config)
     cfg["arm"] = json.load(open(os.path.join(run_dir, "config.json")))["arm"]
-    model = build_model(cfg, cfg["arm"])
-    folder = cfg["data"]
-    raw = np.load(os.path.join(folder, f"{cfg['dataset_class']}.npz"))["data"][:, :, 0].astype(np.float64)
-    scaler = util.StandardScaler(*[json.load(open(os.path.join(folder, "scaler.json")))[k] for k in ("mean", "std")])
-    cfg["_adjacency"] = np.asarray(__import__("pickle").load(open(cfg["adjacency matrix"], "rb"))[2], dtype=np.float32)
-    cfg["num_nodes"] = int(raw.shape[1])
-    if hasattr(model, "prepare"):
-        parts = {k: load_split(folder, k) for k in ("train", "val", "test")}
-        model.prepare(raw, {k: {"step": v["index"] - cfg["input_length"]} for k, v in parts.items()},
-                      scaler.mean, scaler.std, cfg["input_length"], cfg["N_t"])
-    state = torch.load(os.path.join(run_dir, "checkpoint_best.pt"), map_location="cpu", weights_only=False)
-    model.load_state_dict(state)
-    model.eval()
-    out = score(model, load_split(folder, split), raw, scaler, cfg, device,
-                batch_size=int(cfg["batch_size"]), keep=True)
-    out.update(cfg=cfg, arm=cfg["arm"], raw=raw, scaler=scaler)
-    return out
+    path = os.path.join(run_dir, "preds_best.npz")
+    if not os.path.exists(path):
+        raise SystemExit(f"no saved predictions at {path}: this report is a function of a run's artefacts, and the "
+                         f"artefact is missing. Refusing to rebuild the model instead.")
+    z = np.load(path)
+    for key in ("test_p", "test_y", "origins"):
+        if key not in z.files:
+            raise SystemExit(f"{path} has no {key!r}; it predates the prediction contract and cannot be scored")
+    return {"pred": np.asarray(z["test_p"], dtype=np.float64), "real": np.asarray(z["test_y"], dtype=np.float64),
+            "origins": np.asarray(z["origins"], dtype=np.int64),
+            "weight": None if "weight" not in z.files else np.asarray(z["weight"], dtype=np.float64),
+            "cfg": cfg, "arm": cfg["arm"]}
 
 
 def rule_masks(raw, origins, seq_x=12, lag=2016, horizon=12):
@@ -100,16 +103,15 @@ def main(argv=None):
     ap.add_argument("--arm-run", required=True)
     ap.add_argument("--base-run", required=True)
     ap.add_argument("--blind-run", default=None)
-    ap.add_argument("--device", default="cpu")
     ap.add_argument("--split", default="test")
     ap.add_argument("--out", default=None)
     ap.add_argument("--reps", type=int, default=2000)
     a = ap.parse_args(argv)
 
     config = json.load(open(a.config_path))
-    arm = load_run(a.arm_run, config, a.device, a.split)
-    base = load_run(a.base_run, config, a.device, a.split)
-    raw = arm["raw"]
+    arm = load_run(a.arm_run, config)
+    base = load_run(a.base_run, config)
+    raw = np.load(os.path.join(config["data"], f"{config['dataset_class']}.npz"))["data"][:, :, 0].astype(np.float64)
     seq_x, horizon = int(config["input_length"]), int(config["output_dim"])
     lag = int(config.get("lag", 2016))
     if not np.array_equal(arm["origins"], base["origins"]):
@@ -142,10 +144,10 @@ def main(argv=None):
                   "rule_fire_share": round(float(fire.sum() / max(scored.sum(), 1)), 4)},
         "rule": util.gate_quality(np.repeat(exact[:, None, :], horizon, axis=1), y == lagged, y),
         "comparisons": [
-            compare("F1 ReGFormer - base, cells the rule does not fire on", err_base, err_arm, nonfire, blocks, a.reps),
-            compare("F2 ReGFormer - rule, cells the rule fires on", err_rule, err_arm, fire, blocks, a.reps),
-            compare("all cells: ReGFormer - rule", err_rule, err_arm, scored, blocks, a.reps),
-            compare("all cells: ReGFormer - base", err_base, err_arm, scored, blocks, a.reps),
+            compare("F1 REWIND - base, cells the rule does not fire on", err_base, err_arm, nonfire, blocks, a.reps),
+            compare("F2 REWIND - rule, cells the rule fires on", err_rule, err_arm, fire, blocks, a.reps),
+            compare("all cells: REWIND - rule", err_rule, err_arm, scored, blocks, a.reps),
+            compare("all cells: REWIND - base", err_base, err_arm, scored, blocks, a.reps),
             compare("all cells: rule - base", err_base, err_rule, scored, blocks, a.reps),
         ],
     }
@@ -184,10 +186,10 @@ def main(argv=None):
 
     # F3: the capacity-matched control
     if a.blind_run:
-        blind = load_run(a.blind_run, config, a.device, a.split)
+        blind = load_run(a.blind_run, config)
         err_blind = np.abs(blind["pred"] - y)
         report["comparisons"].append(
-            compare("F3 ReGFormer - blind control, cells the rule does not fire on", err_blind, err_arm, nonfire,
+            compare("F3 REWIND - blind control, cells the rule does not fire on", err_blind, err_arm, nonfire,
                     blocks, a.reps))
         report["comparisons"].append(
             compare("blind control - base, all cells", err_base, err_blind, scored, blocks, a.reps))
@@ -201,22 +203,32 @@ def main(argv=None):
                       nonfire[:, :, keep], blocks, a.reps),
     }
 
-    # the verdict, by the rule written before the arm
+    # the verdict, by the rule written before the model. F3 and F4 are requirements, not options: the design
+    # document says a gain that a capacity-matched blind control also gets is parameters, and a gain that lives on
+    # duplicated sensors is an artefact of the released arrays. A report that could print ALIVE with the control never
+    # trained would be the document and the code disagreeing, which is worse than either.
     c = {x["name"]: x for x in report["comparisons"]}
-    f1 = c["F1 ReGFormer - base, cells the rule does not fire on"]
-    f2 = c["F2 ReGFormer - rule, cells the rule fires on"]
+    f1 = c["F1 REWIND - base, cells the rule does not fire on"]
+    f2 = c["F2 REWIND - rule, cells the rule fires on"]
+    f3 = c.get("F3 REWIND - blind control, cells the rule does not fire on")
+    f4 = report["distinct_sensors"]["F1"]
     f1_pass = f1["change"] is not None and f1["change"] < 0 and f1["hi"] < 0
     f2_pass = f2["change"] is not None and f2["hi"] <= 0.05
-    verdict = {"F1": "pass" if f1_pass else "fail", "F2": "pass" if f2_pass else "fail"}
-    if "F3 ReGFormer - blind control, cells the rule does not fire on" in c:
-        f3 = c["F3 ReGFormer - blind control, cells the rule does not fire on"]
-        verdict["F3"] = "pass" if (f3["change"] is not None and f3["change"] < 0 and f3["hi"] < 0) else "fail"
+    f3_pass = f3 is not None and f3["change"] is not None and f3["change"] < 0 and f3["hi"] < 0
+    f4_pass = f4["change"] is not None and f4["change"] < 0 and f4["hi"] < 0
+    verdict = {"F1": "pass" if f1_pass else "fail", "F2": "pass" if f2_pass else "fail",
+               "F3": "not run" if f3 is None else ("pass" if f3_pass else "fail"),
+               "F4": "pass" if f4_pass else "fail"}
     if not f1_pass:
-        verdict["overall"] = "DEAD: ReGFormer does not beat the backbone where the rule is silent"
+        verdict["overall"] = "DEAD: REWIND does not beat the backbone where the rule is silent"
     elif not f2_pass:
         verdict["overall"] = "FAILS THE GUARD: it buys the silent cells by losing the ones the rule gets right"
-    elif verdict.get("F3") == "fail":
+    elif f3 is None:
+        verdict["overall"] = "INCOMPLETE: the capacity control was not run, so a gain cannot be attributed"
+    elif not f3_pass:
         verdict["overall"] = "RULE-EQUIVALENT: a blind head with the same capacity does as well"
+    elif not f4_pass:
+        verdict["overall"] = "DUPLICATE ARTEFACT: the gain does not survive the distinct-sensor guard"
     else:
         verdict["overall"] = "ALIVE: the mechanism beats the rule where the rule cannot act, and keeps its cells"
     report["verdict"] = verdict

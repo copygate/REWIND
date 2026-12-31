@@ -26,9 +26,20 @@ def test_every_backbone_class_matches_the_pin():
     pin = json.loads((MODEL / "PROVENANCE.json").read_text())["classes"]
     found = {}
     for path in MODEL.glob("*.py"):
-        if path.name in ("__init__.py", "ReGFormer.py"):
+        if path.name in ("__init__.py", "REWIND.py"):
             continue
         found.update(_class_hashes(path))
+    # a pinned class defined in two files is worse than a drift: which one the model imports depends on the import
+    # path, and the pin then guards the copy nothing uses. That is exactly how a duplicate LinearBlock survived.
+    seen, duplicated = {}, []
+    for path in MODEL.glob("*.py"):
+        if path.name in ("__init__.py", "REWIND.py"):
+            continue
+        for name in _class_hashes(path):
+            if name in seen:
+                duplicated.append((name, seen[name], path.name))
+            seen[name] = path.name
+    assert not duplicated, f"a class is defined twice: {duplicated}. The pin would guard the copy the model may not use."
     missing = sorted(set(pin) - set(found))
     drifted = {name: (pin[name], found[name]) for name in pin if name in found and found[name] != pin[name]}
     print(f"[vendor] pinned {len(pin)} classes, found {len(found)}, missing {missing}, drifted {sorted(drifted)}")
