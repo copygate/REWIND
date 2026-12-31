@@ -1,61 +1,40 @@
-"""The rename changed names and nothing else, and this file is the proof.
+"""The rename commit changed names and nothing else, proved from git history rather than from the working tree.
 
-`tests/rename_structure_before.json` holds every `.py` file of this repository
-as it was before the identifiers were rewritten: the source parsed with `ast`
-and every identifier replaced by one placeholder (names, arguments, function
-and class names, attribute names, keyword names, import aliases, `global`
-names, exception names), everything else left as it was. Operators, constants,
-literal values, argument order, defaults, decorators, docstrings and the
-structure of every statement are therefore still in it.
+`011a75c` ("rename: identifiers say what they are, and a test proves nothing else moved") rewrote every identifier in
+this repository. This file proves what that commit did, by comparing the tree it produced against the tree it started
+from: `git show <rev>:<path>` for every `.py` file in `011a75c^` and in `011a75c`, both read out of the object store.
 
-This test re-derives that text from the tree as it stands and compares. A
-difference means the rewrite changed something a rename is not allowed to
-touch: a default, a constant, an expression, an argument order, a docstring,
-a removed line. It cannot be satisfied by editing the baseline, because the
-baseline is the pre-rename tree and the whole claim is that the two agree.
+Why history and not a checked-in baseline. The first version of this proof kept a copy of the pre-rename sources in
+`tests/rename_structure_before.json` and compared the working tree against it. That made the proof a permanent
+change-freeze: any later commit that touched one of the nineteen files failed a test about a rename that finished
+weeks earlier, and the only ways out were to regenerate the baseline (which destroys the proof) or to exclude files
+one at a time (which ends it quietly). Reading both sides out of git gives the stronger property - it proves what the
+commit did, not what the tree happens to look like now - and it cannot be satisfied by editing an artefact, because
+the "before" side is the repository's own history.
 
-Two things about the comparison, both of them forced by later commits and both
-of them visible in this file rather than hidden in a regenerated baseline.
+Each side is parsed with `ast` and every identifier replaced by one placeholder (names, arguments, function and class
+names, attribute names, keyword names, import aliases, `global` names, exception names); everything else is left as it
+was. Operators, constants, literal values, argument order, defaults, decorators, docstrings and the structure of every
+statement are therefore still in it. A difference means the rename changed something a rename may not touch.
 
-**The baseline is keyed by path and matched by basename.** Its paths are the
-paths the files had when they were renamed (`train.py`, `model/REWIND.py`,
-`util.py`); the tree has since moved into `src/` (`src/main.py`,
-`src/module/REWIND.py`, `src/utils/util.py`). Keying by path would report every
-moved file as missing and every new path as added, which says nothing about the
-rename. A file's content does not depend on where it sits, so each baseline
-entry is matched to the file that now carries its basename. That is only sound
-while a basename is unique in the tree, so `files_now` fails if one collides:
-with two `__init__.py` files there would be no way to say which one a baseline
-entry meant. (That is why `src/utils/` is a namespace package.)
-
-**The layout move is undone, by the patterns below, before the comparison.**
-A move into packages cannot leave the files byte-identical: an import of `util`
-becomes an import of `utils.util`, `from model.X import Y` becomes
-`from module.X import Y`, and the usage lines in the docstrings name the file's
-new path. Those are the only differences the move is allowed to make, so they
-are declared here as patterns and applied backwards to the file as it stands.
-Anything the move changed that is not declared here still fails the test, and a
-pattern that matches nothing in the tree fails it too, so this list cannot go
-stale without the suite saying so.
+If git is missing, or the commit is not in the clone (a shallow clone will not have it), the test skips with a message
+naming what it could not check. It never passes silently.
 """
 import ast
-import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
-BASELINE = Path(__file__).with_name("rename_structure_before.json")
-# This checker and the provenance script postdate the rename, so they have no baseline to be compared with. Any
-# file added later belongs in this set, with the reason; the test still fails on a file that disappeared.
-SKIP = {"test_rename_preserves_structure.py", "provenance_check.py"}
+RENAME = "011a75c"
+RENAME_PARENT = "011a75c^"
+# the rename commit added its own checker; a file that did not exist before cannot have changed
+ALLOWED_ADDITIONS = {"test_rename_preserves_structure.py"}
 
-# Added by later commits, not by the rename. Named one by one, with the commit that added it, so the
-# file-set check keeps catching anything the rename itself might have added or dropped.
-ADDED_AFTER_THE_RENAME = {"download.py",         # the data commit: the array fetcher and checker
-                           "test_end_to_end.py",      # the integration test: the chain from array to verdict
-                           "test_smoke_and_report_refusals.py"}  # the refusals the falsifier needed after the audit
 
-# both spellings normalise to the same placeholder: the string is a name, not data
 STRING_ATTR_NAMES = {
     "cfg": "config",
     "recent_rate": "recent_match_rate",
@@ -129,66 +108,67 @@ def normalize(source):
     return ast.unparse(tree)
 
 
-def unmove(source, basename):
-    """The file as the rename left it: the layout move's declared edits taken back out."""
-    for added in ADDED_BY_THE_MOVE.get(basename, ()):
-        source = source.replace(added, "", 1)
-    for pattern, replacement in UNDO_THE_MOVE:
-        source = re.sub(pattern, replacement, source)
-    return source
 
 
-def files_now():
-    """{basename: path relative to the root}, for every `.py` file that is not this checker or the script."""
-    found = {}
-    for path in sorted(ROOT.rglob("*.py")):
-        if ".git" in path.parts:
+def git(*arguments):
+    """One git call in the repository, or None when git or the object is unavailable."""
+    try:
+        completed = subprocess.run(["git", "-C", str(ROOT)] + list(arguments), capture_output=True, text=True)
+    except (OSError, ValueError):
+        return None
+    if completed.returncode != 0:
+        return None
+    return completed.stdout
+
+
+def require_history():
+    if shutil.which("git") is None:
+        pytest.skip("git is not on PATH: the rename proof reads both trees out of git and cannot run here")
+    for revision in (RENAME, RENAME_PARENT):
+        if git("cat-file", "-e", revision + "^{commit}") is None:
+            pytest.skip(f"{revision} is not in this clone (a shallow clone will not have it), so the rename commit's "
+                        f"before and after trees cannot be compared here")
+
+
+def tree_at(revision):
+    """{basename: (path, source)} for every .py file in `revision`, read from the object store."""
+    listing = git("ls-tree", "-r", "--name-only", revision)
+    assert listing is not None, f"could not list the tree of {revision}"
+    files = {}
+    for path in listing.splitlines():
+        if not path.endswith(".py"):
             continue
-        if path.name in SKIP:
-            continue
-        relative = str(path.relative_to(ROOT))
-        assert path.name not in found, (
-            f"two files share the basename {path.name!r} ({found[path.name]} and {relative}); the baseline is "
-            "matched by basename, so the mapping would be ambiguous")
-        found[path.name] = relative
-    return found
+        source = git("show", f"{revision}:{path}")
+        assert source is not None, f"could not read {path} at {revision}"
+        files[Path(path).name] = (path, source)
+    return files
 
 
-def baseline_by_basename():
-    """{basename now: (path in the baseline, baseline text)}, with the one file the move renamed mapped forward."""
-    entries = {}
-    for name, body in json.loads(BASELINE.read_text()).items():
-        basename = Path(name).name
-        entries[RENAMED_BY_THE_MOVE.get(basename, basename)] = (name, body)
-    return entries
-
-
-def test_the_file_set_is_the_one_that_was_renamed():
-    baseline = baseline_by_basename()
-    now = files_now()
-    missing = sorted(set(baseline) - set(now))
-    added = sorted(set(now) - set(baseline) - ADDED_AFTER_THE_RENAME)
-    print(f"[rename] files in the baseline {len(baseline)}, now {len(now)}, missing {missing}, added {added}")
+def test_the_rename_commit_removed_no_file():
+    require_history()
+    before, after = tree_at(RENAME_PARENT), tree_at(RENAME)
+    missing = sorted(set(before) - set(after))
+    added = sorted(set(after) - set(before) - ALLOWED_ADDITIONS)
+    print(f"[rename] {RENAME_PARENT}: {len(before)} files | {RENAME}: {len(after)} | missing {missing} | added {added}")
     assert not missing, f"these files disappeared in the rename: {missing}"
-    assert not added, f"these files are new since the rename: {added}"
+    assert not added, (f"these files are new in the rename commit and are not its own checker: {added}. If a later "
+                       f"commit added them, this test is looking at the wrong commit")
 
 
-def test_every_file_has_the_same_structure_as_before_the_rename():
-    baseline = baseline_by_basename()
-    now = files_now()
-    sources = {basename: (ROOT / now[basename]).read_text(encoding="utf-8") for basename in baseline}
-    for pattern, _ in UNDO_THE_MOVE:
-        hits = sum(len(re.findall(pattern, source)) for source in sources.values())
-        assert hits, f"the layout-move pattern {pattern!r} matches nothing, so it is stale: remove it or fix it"
+def test_the_rename_commit_changed_only_identifiers():
+    require_history()
+    before, after = tree_at(RENAME_PARENT), tree_at(RENAME)
     differing = {}
-    for basename, (before_path, before) in sorted(baseline.items()):
-        after = normalize(unmove(sources[basename], basename))
-        if after != before:
-            differing[f"{before_path} -> {now[basename]}"] = (before, after)
-    print(f"[rename] {len(baseline) - len(differing)} of {len(baseline)} files identical once identifiers are placeholders")
+    for basename in sorted(set(before) & set(after)):
+        before_path, before_source = before[basename]
+        after_path, after_source = after[basename]
+        if normalize(before_source) != normalize(after_source):
+            differing[f"{before_path} -> {after_path}"] = (normalize(before_source), normalize(after_source))
+    shared = len(set(before) & set(after))
+    print(f"[rename] {shared - len(differing)} of {shared} files identical once identifiers are placeholders")
     if differing:
-        for name, (before, after) in differing.items():
+        import difflib
+        for name, (before_text, after_text) in differing.items():
             print(f"\n--- {name} ---")
-            import difflib
-            print("".join(difflib.unified_diff(before.splitlines(True), after.splitlines(True), n=1))[:4000])
-    assert not differing, ("the rewrite changed something other than identifiers in: " + ", ".join(sorted(differing)))
+            print("".join(difflib.unified_diff(before_text.splitlines(True), after_text.splitlines(True), n=1))[:4000])
+    assert not differing, ("the rename commit changed something other than identifiers in: " + ", ".join(sorted(differing)))
