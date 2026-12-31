@@ -2,6 +2,8 @@
 
 REWIND: REusing Weekly INput Data for Traffic Flow Forecasting
 
+![The REWIND framework: the backbone, the repeat gate and the blend](docs/figure-2-rewind-architecture.png)
+
 This repository contains the implementation of REWIND, a traffic flow forecaster that learns, cell by cell, when the
 observation one week earlier (2016 five-minute steps, strictly before the forecast origin) beats its own forecast. The
 backbone is a reimplementation of the published DSTFGCN architecture, described in `docs/PROVENANCE.md`; the model adds
@@ -12,20 +14,37 @@ will and will not mean" below says what would count as one.
 
 ## Environment
 
-* Python 3.10
-* PyTorch 2.0 or newer (tested on 2.14.1, CPU)
-* NumPy 1.24 or newer (tested on 2.2.6)
-* pytest 7.0 or newer, for the tests
+Measured in the environment this repository was last verified in, and pinned in `requirements.txt`:
+
+* Python 3.10.12
+* PyTorch 2.14.1 (CPU build)
+* NumPy 2.2.6
+* pytest 9.2.0
 
 ```bash
 pip install -r requirements.txt
 ```
 
-## Dataset
+No CUDA version is pinned, because none was measured here. The test suite needs no GPU: it runs on one CPU core in
+about twenty seconds. The GPU runs were done on hosted T4 runtimes, whose exact CUDA build is recorded in those runs'
+own logs rather than in this file.
 
-All four PeMS benchmarks ship in `data/` with their adjacency graphs: PEMS03, PEMS04, PEMS07 and PEMS08, 110 MiB in
-total, the largest file 43.7 MB. Nothing has to be downloaded to run this repository, and no account anywhere is
-needed to check the bytes:
+## Datasets
+
+All four PeMS benchmarks ship in `data/` with their adjacency graphs: 110 MiB in total, the largest file 43.7 MB.
+Nothing has to be downloaded, and no account anywhere is needed to check the bytes.
+
+| dataset | nodes | edges | array shape | channels | train / val / test windows |
+|---|---|---|---|---|---|
+| PEMS03 | 358 | 546 | (26,208, 358, 1) | 1 | 15,701 / 5,219 / 5,219 |
+| PEMS04 | 307 | 340 | (16,992, 307, 3) | 3 | 10,172 / 3,375 / 3,376 |
+| PEMS07 | 883 | 866 | (28,224, 883, 1) | 1 | 16,911 / 5,622 / 5,622 |
+| PEMS08 | 170 | 274 | (17,856, 170, 3) | 3 | 10,690 / 3,548 / 3,549 |
+
+Edges are undirected pairs with a nonzero entry in the adjacency that ships with the release; the matrix is symmetric
+and its diagonal is zero. The array shape is `(steps, nodes, channels)` as stored, and only the first channel is the
+flow the model reads. The window counts are what `src/utils/pre_process_data.py` produces for each dataset: 60/20/20 by
+step, with the `input_length + output_dim` steps at each boundary dropped so that no window straddles it.
 
 ```bash
 python data/download.py            # every file against data/SHA256SUMS; exit 0 means intact
@@ -33,68 +52,98 @@ python data/download.py            # every file against data/SHA256SUMS; exit 0 
 
 `data/README.md` gives each file's source, shape, digest and licence. In short: the arrays are Caltrans PeMS
 measurements, not ours, redistributed here for reproducibility only; the graph pickles are the ones released with the
-published repository this code reimplements. The code is MIT, the data is not ours to license.
+published repository this code reimplements.
 
-Then build the three split files the model reads, one dataset at a time:
+A zero is a missing measurement, not a flow of zero: zeros are fed as they are and excluded from the loss and from
+every metric.
 
-```bash
-python pre_process_data.py --dataset PEMS08 --config config/PEMS08.json
-```
+## How to run
 
-It writes `data/PEMS08/{train,val,test}.npz` with `x`, `y` and `index`, where `index` is the first target step of each
-window. The splits are chronological and share no target step. `index` is our one addition to the published split
-format: a window that cannot be placed on the series cannot be given a time slot or a week-earlier value. The script
-also writes `scaler.json`, the training mean and standard deviation the model standardises its input with. The split
-files are derived and ignored by git.
-
-| dataset | steps | sensors | channels | train / val / test windows |
-|---|---|---|---|---|
-| PEMS03 | 26,208 | 358 | 1 | 15,701 / 5,219 / 5,219 |
-| PEMS04 | 16,992 | 307 | 3 | 10,172 / 3,375 / 3,376 |
-| PEMS07 | 28,224 | 883 | 1 | 16,911 / 5,622 / 5,622 |
-| PEMS08 | 17,856 | 170 | 3 | 10,690 / 3,548 / 3,549 |
-
-`config/` carries one config per dataset. A zero is a missing measurement, not a flow of zero: zeros are fed as they
-are and excluded from the loss and from every metric.
-
-## Train command
+From a fresh clone, at the repository root:
 
 ```bash
-python train.py --config_path='config/PEMS08.json' --device='cuda:0' --arm rewind
+git clone https://github.com/copygate/REWIND && cd REWIND
+pip install -r requirements.txt
+python data/download.py                                                             # the eight files in data/
+python src/utils/pre_process_data.py --dataset PEMS08 --config config/PEMS08.json    # the three split files
+python src/main.py --config_path config/PEMS08.json --device cuda:0 --arm rewind     # train, then score
 ```
 
-`--arm` chooses what is trained: `base` (the backbone alone), `rewind` (the model), `rewind_blind` (the
-capacity-matched control: the same head, the evidence replaced by zeros) and `rewind_sim` (the ablation without the
-model's own disagreement term). Training another dataset only requires pointing `--config_path` at its config. A
-wiring check that costs seconds instead of hours is `--smoke`: one epoch on sixteen windows, with the gate's warmup
-disabled.
+The last line is the run. `--arm` chooses what is trained: `base` (the backbone alone), `rewind` (the model),
+`rewind_blind` (the capacity-matched control: the same head, the evidence replaced by zeros) and `rewind_sim` (the
+ablation without the model's own disagreement term). Another dataset is another config: `--config_path
+config/PEMS04.json`, with its splits built the same way. A wiring check that costs seconds instead of hours is
+`--smoke`: one epoch on sixteen windows, with the gate's warmup disabled:
+
+```bash
+python src/main.py --config_path config/PEMS08.json --device cpu --arm rewind --smoke
+```
 
 Each run writes a directory under the config's `save`, holding its config, metadata, history, both checkpoints, both
 prediction sets, its metrics and its status, and it checkpoints every epoch, so a lost session resumes the same run:
 
 ```bash
-python train.py --config_path='config/PEMS08.json' --arm rewind --resume save/<run id> --epochs <total>
+python src/main.py --config_path config/PEMS08.json --arm rewind --resume save/<run id> --epochs <total>
 ```
 
 `--epochs` is the total the run is aiming at, not the number of epochs to add.
 
+## Code structure
+
+```
+.
+├── src
+│   ├── main.py                  the entry point: one arm, one config, one run directory
+│   ├── module
+│   │   ├── __init__.py
+│   │   ├── DSTFGCN.py           the backbone: the published architecture, our implementation
+│   │   ├── REWIND.py            the model: the repeat gate over the backbone
+│   │   ├── linear_block.py      Section 4.4, the linear transformation block
+│   │   ├── spatial_block.py     Sections 4.3-4.4: diffusion over the topology, the dynamic graph
+│   │   └── temporal_block.py    Sections 4.2.1-4.2.2: the causal TCN, the periodic temporal graph
+│   └── utils
+│       ├── artifacts.py         the run directory: config, metadata, history, checkpoints, predictions, status
+│       ├── engine.py            the trainer: the arm registry, the optimiser, the train and eval steps
+│       ├── oracle_tilt.py       a pre-run upper bound on input-modulated temporal graphs
+│       ├── pre_process_data.py  the released array and graph -> the three split files
+│       ├── report.py            the falsifier: a finished run's saved predictions -> the verdict
+│       └── util.py              the splits, the batches, the scaler, the metrics, the day-block bootstrap
+├── config                       one config per dataset
+├── data                         the four arrays, their graphs, their digests, and the checker
+├── docs                         DESIGN.md, PROVENANCE.md, RENAME.md, SKILLS-AUDIT.md, the framework figure
+├── notebooks                    one Colab notebook that runs the commands above
+├── scripts                      provenance_check.py, the textual comparison with the authors' release
+├── tests                        identity, evidence, causality, learning, report, oracle, rename, provenance
+├── .gitignore
+├── LICENSE
+├── pytest.ini
+├── README.md
+└── requirements.txt
+```
+
+`src/utils/` is a namespace package and carries no `__init__.py`: the rename proof matches its baseline by basename,
+and a second `__init__.py` would make that mapping ambiguous (`docs/RENAME.md`). Run everything from the repository
+root; the configs' paths are relative to it.
+
 ## Tests
 
 ```bash
-python3 -m pytest tests -q
+python -m pytest tests -q
 ```
 
-The suite runs on a CPU in about half a minute, with no data and no GPU. It covers identity at epoch 0 (the arm is the
-backbone bit for bit while the gate is shut), the evidence, causality (nothing at or after the origin is read), the
-saturation guard and its ablation, the falsifier's arithmetic and its agreement with a run's own metrics, the batch
-builders, the backbone pin, and the oracle screen.
+Seventeen tests, about twenty seconds on one CPU core, with no data and no GPU. The suite covers identity at epoch 0
+(the arm is the backbone bit for bit while the gate is shut), the evidence, causality (nothing at or after the origin is
+read), the saturation guard and its ablation, the falsifier's arithmetic and its agreement with a run's own metrics,
+the batch builders, the backbone pin, and the oracle screen. Two of them are structural: that the rename changed
+nothing but names (`tests/test_rename_preserves_structure.py`), and that no line of the authors' code is here
+(`tests/test_no_borrowed_code.py`, and `scripts/provenance_check.py` for the textual half).
 
 ## The falsifier
 
-`report.py` scores a finished run against the rule, from the predictions the run saved:
+`src/utils/report.py` scores a finished run against the rule, from the predictions the run saved:
 
 ```bash
-python report.py --config_path config/PEMS08.json --arm-run save/rewind-s1-... --base-run save/base-s1-... \
+python src/utils/report.py --config_path config/PEMS08.json --arm-run save/rewind-s1-... --base-run save/base-s1-... \
                  --blind-run save/rewind_blind-s1-...
 ```
 
@@ -115,8 +164,8 @@ no MAE on real data appears anywhere in this repository. When a run exists, its 
 
 * The number that counts is **F1's interval**, not an MAE. The model competes with a rule, not with a leaderboard.
 * A run at sixty epochs is a **signal**: both arms are undertrained, so neither MAE may be quoted, including as a
-  comparison. A **result** is the released protocol at three seeds, and `report.py` labels its own output `SIGNAL`
-  until then.
+  comparison. A **result** is the released protocol at three seeds, and `src/utils/report.py` labels its own output
+  `SIGNAL` until then.
 * A gain that disappears under F3 is parameters, not repetition. A gain that disappears under F4 lives on duplicated
   sensors, which is an artefact of the released arrays and not a forecasting result.
 * The published 13.45 is the authors' number on their architecture at their protocol. This repository does not
@@ -141,25 +190,30 @@ on "will the week-earlier value be closer than my own forecast here", relabelled
 because without it the gate saturates and starves the backbone (`tests/test_learning.py`, and section 5 of
 `docs/DESIGN.md`); and the gate is held shut for the first seven epochs and ramps open over the next six.
 
-## Layout
+## Provenance
 
-```
-train.py               the entry point: one arm, one config, one run directory
-engine.py              the trainer: the model registry, the optimiser, the train and eval steps
-util.py                the splits, the batches, the scaler, the metrics, the paired day-block bootstrap
-pre_process_data.py    the released array and graph -> the three split files
-report.py              the falsifier: a finished run's saved predictions -> the verdict
-oracle_tilt.py         a pre-run upper bound on input-modulated temporal graphs, measured before anything is trained
-artifacts.py           the run directory: config, metadata, history, checkpoints, predictions, status
-model/                 the backbone (DSTFGCN.py, spatial_block.py, temporal_block.py, linear_block.py), and REWIND.py
-config/                one config per dataset
-tests/                 identity, evidence, causality, learning (the saturation guard), report, provenance
-docs/DESIGN.md         the alternatives, the falsifier, the failure that shaped it, the run plan
-docs/PROVENANCE.md     what the backbone is, what it was taken from, and what was deliberately not taken
-notebooks/             one Colab notebook that runs the commands above
+The architecture is cited; the code is not copied. There is no vendored copy of the authors' release in this
+repository, and none of it is imported or called: `src/module/` is our implementation, written from the paper's method
+section, and `docs/PROVENANCE.md` records what that means.
+
+That claim is measured, not asserted. `scripts/provenance_check.py` compares every `.py` file here against a fresh
+clone of the authors' release, after cutting comments, collapsing whitespace inside a line and dropping lines too short
+to be evidence:
+
+```bash
+python scripts/provenance_check.py --fetch
 ```
 
-## Cite
+It exits 1, and the run of 31 December 2026 reports **21 shared lines out of the 638 normalised lines upstream** (2,282
+lines here). Eleven of the 21 are on the script's open whitelist of library and framework boilerplate: `import numpy as
+np`, `loss.backward()`, `if __name__ == "__main__":` and the like. The other ten are the findings it names:
+`class DSTFGCN(nn.Module):`, `def forward(self, x):`, `with torch.no_grad():`, `from pathlib import Path`,
+`parser = argparse.ArgumentParser()`, `outputs = []`, `def __init__(self, mean, std):`, `def get_iterator(self):`,
+`def metric(pred, real):` and `engine.scheduler.step()`. Each of those ten is a class or function signature, an import,
+or a framework call: no line of the authors' model, data pipeline or evaluation is shared. The whitelist lives in the
+script, in the open, so a reader who disagrees with an entry can delete it and watch that line become a finding.
+
+## Citation
 
 Cite Pan et al. for the architecture the backbone reimplements, and cite the entry below for this code. The paper
 behind this model is not published yet, so the software entry is what to cite in the meantime.
@@ -189,8 +243,6 @@ note = {The paper behind this model is not yet published; cite this entry in the
 }
 ```
 
-The architecture is cited; the code is not copied. There is no vendored copy of the authors' release in this
-repository, and none of it is imported or called: `model/` is our implementation, written from the paper's method
-section, and `docs/PROVENANCE.md` records what that means. Our code is MIT (`LICENSE`), and that licence does not
-reach the data: the data is Caltrans PeMS, not ours, shipped in `data/` for reproducibility only, and
-`data/README.md` pins the source, the digest and the terms of every file in it.
+Our code is MIT (`LICENSE`), and that licence does not reach the data: the data is Caltrans PeMS, not ours, shipped
+in `data/` for reproducibility only, and `data/README.md` pins the source, the digest and the terms of every file in
+it.
