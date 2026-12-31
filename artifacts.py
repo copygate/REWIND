@@ -108,7 +108,10 @@ class RunArtifacts:
         self.dir = Path(root)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.started = time.time()
-        self._history = open(self.dir / "history.jsonl", "w")
+        # append, not truncate: a resumed run reopens its own directory, and the epochs before the resume are
+        # part of its history. A new run always gets a directory `allocate_run_dir` proved empty, so nothing else
+        # can be appended to.
+        self._history = open(self.dir / "history.jsonl", "a")
         self.write_json("config.json", cfg)
         meta = {
             "run": self.dir.name,

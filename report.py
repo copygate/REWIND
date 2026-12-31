@@ -152,8 +152,11 @@ def main(argv=None):
         ],
     }
 
-    # the strata the mechanism is supposed to win: the rule's trigger, one step short of it, and further away
-    strata = []
+    # the strata the mechanism is supposed to win: the rule's trigger, one step short of it, and further away.
+    # Name and mask are kept together, because the gate's per-stratum readout below has to use the same pairing: a
+    # stratum that comes out empty is dropped here, and zipping two lists of different length would label the gate's
+    # numbers with the wrong stratum.
+    strata, kept = [], []
     for name, m in (("exact (rule fires)", match_frac >= 1.0),
                     ("11 of 12 steps", (match_frac >= 11 / 12) & (match_frac < 1.0)),
                     ("10 of 12 or fewer", match_frac < 11 / 12)):
@@ -165,6 +168,7 @@ def main(argv=None):
                        "mae_base": round(float((err_base * cell).sum() / cell.sum()), 4),
                        "mae_rule": round(float((err_rule * cell).sum() / cell.sum()), 4),
                        "mae_arm": round(float((err_arm * cell).sum() / cell.sum()), 4)})
+        kept.append((name, cell))
     report["strata"] = strata
 
     if arm["weight"] is not None:
@@ -177,11 +181,8 @@ def main(argv=None):
                                                   / max(((w >= 0.5) & scored).sum(), 1)), 4),
             "recall_vs_true_copy": round(float(((w >= 0.5) & (y == lagged) & scored).sum()
                                                / max(((y == lagged) & scored).sum(), 1)), 4),
-            "by_stratum": [{"stratum": s["stratum"],
-                            "mean_weight": round(float(w[np.repeat(mm[:, None, :], horizon, axis=1) & scored].mean()), 4)}
-                           for s, mm in zip(strata, (match_frac >= 1.0,
-                                                     (match_frac >= 11 / 12) & (match_frac < 1.0),
-                                                     match_frac < 11 / 12))],
+            "by_stratum": [{"stratum": name, "mean_weight": round(float(w[cell].mean()), 4)}
+                           for name, cell in kept],
         }
 
     # F3: the capacity-matched control

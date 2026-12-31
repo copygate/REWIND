@@ -26,7 +26,7 @@ Two properties make it a rule rather than a model, and both are also where the h
 
 ## 2. The falsifier, fixed before the build
 
-`python report.py` computes every line of it from a run's saved checkpoint and prints a verdict against it.
+`python report.py` computes every line of it from a run's saved predictions and prints a verdict against it.
 
 **F1, the question.** On the scored test cells where the exact-match rule does **not** fire, REWIND's MAE is lower
 than the backbone's, and the paired day-block bootstrap 95% interval on the difference excludes zero. (The rule leaves
@@ -110,8 +110,8 @@ deviation in the sensor's own spread, the lagged window's dispersion, the recent
 the per-sensor copy propensity over the training split, the fraction of frozen consecutive pairs, and the level.
 
 **The head.** One shared `tanh` encoder (10 → 16), then twelve readouts, one per horizon, each adding its own
-coefficient on `disagree = (y - v) / node_scale`. 392 parameters against 943,754 in the backbone at PeMS08 shapes:
-0.04%.
+coefficient on `disagree = (y - v) / node_scale`. 392 parameters against 486,286 in the backbone at PeMS08 shapes:
+0.08%.
 
 **Initialisation.** Readout weights and biases exactly zero, so `w = 0` and the model returns the backbone's forecast
 bit for bit. `tests/test_identity.py` asserts it.
@@ -164,9 +164,12 @@ engine.py              the trainer and the arm registry
 util.py                data, batches, scaler, metrics, bootstrap
 pre_process_data.py    the released array and graph -> the three split files
 report.py              the falsifier
-model/                 the backbone (DSTFGCN.py, spatial_block.py, temporal_block.py, linear_block.py); see docs/PROVENANCE.md
-model/REWIND.py     the model
-tests/                 identity, evidence, causality, learning (the saturation guard), report, provenance
+oracle_tilt.py         the pre-run upper bound on input-modulated temporal graphs
+artifacts.py           the run directory: config, metadata, history, checkpoints, predictions, status
+model/                 the backbone (DSTFGCN.py, spatial_block.py, temporal_block.py, linear_block.py)
+model/REWIND.py        the model
+tests/                 identity, evidence, causality, learning (the saturation guard), report, no-borrowed-code
+docs/PROVENANCE.md     what the backbone is, what it was taken from, and what was deliberately not taken
 ```
 
 Every arm goes through the same loop, the same splits, the same scalers, the same checkpoint rule and the same
@@ -174,7 +177,7 @@ metrics. An arm that declares none of the new batch flags gets exactly the batch
 
 ## 7. What the tests prove, and what they do not
 
-`python3 -m pytest tests -q`: nine tests, about seven seconds, no data, no GPU.
+`python3 -m pytest tests -q`: thirteen tests, about half a minute, no data, no GPU.
 
 Proved: the model is the backbone bit for bit at epoch 0; the evidence separates an exact repeat from a near repeat
 from an ordinary window; nothing reads the future; the shipped configuration learns where the repetition is without

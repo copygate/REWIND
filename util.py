@@ -73,6 +73,21 @@ def make_batch_week_lagged(raw, mean_flow, std_flow, origins, seq_x=12, horizon=
     return x, xw, lagged, y, slot
 
 
+def make_batch(raw, mean_flow, std_flow, origins, seq_x=12, horizon=12, slots=2016, device="cpu"):
+    """The batch an arm that asks for nothing extra receives: x (B, seq_x, N) standardised, y (B, horizon, N) raw.
+
+    `model_batch` dispatches here for every arm that declares no `wants_*` flag, and `batch_for` builds the same three
+    tensors from a split file; a test checks that the two agree, so the plain path cannot rot unnoticed.
+    """
+    o = np.asarray(origins)
+    idx_x = o[:, None] + np.arange(seq_x)[None, :] - seq_x
+    idx_y = o[:, None] + np.arange(horizon)[None, :]
+    x = torch.tensor((raw[idx_x] - mean_flow) / std_flow, dtype=torch.float32, device=device)
+    y = torch.tensor(raw[idx_y], dtype=torch.float32, device=device)
+    slot = torch.tensor((o - seq_x) % slots, dtype=torch.long, device=device)
+    return x, y, slot
+
+
 def model_batch(model, raw, mean_flow, std_flow, origins, seq_x=12, horizon=12, slots=2016, lag=None, device="cpu"):
     """Build a batch, and the extra inputs this arm declares it wants, in one place.
 
@@ -126,9 +141,6 @@ def gate_stats(model, raw, sp, mean_flow, std_flow, adj, seq_x=12, horizon=12, s
     finally:
         if was_training:
             model.train()
-
-
-import numpy as np
 
 
 def masked_mape(pred, real, floor=1e-3):
@@ -192,20 +204,12 @@ def gate_quality(fire, copy, real):
     return dict(precision=tp / max(tp + fp, 1), recall=tp / max(tp + fn, 1), tp=tp, fp=fp, fn=fn)
 
 
-def day_blocks(origins, horizon=12, per_day=288):
-    """Which day each forecast window belongs to."""
-    return (np.asarray(origins) + horizon) // per_day
-
-
 PER_DAY = 288          # five-minute samples in a day
 
 
 def day_blocks(origins, horizon=12, per_day=PER_DAY):
     """Which target day each forecast window ends on."""
     return (np.asarray(origins) + horizon) // per_day
-
-
-import numpy as np
 
 
 def paired_bootstrap(err_a, err_b, mask, blocks, reps=2000, seed=0):
